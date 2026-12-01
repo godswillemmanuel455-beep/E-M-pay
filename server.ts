@@ -1,6 +1,5 @@
 import 'dotenv/config';
 import { GoogleGenAI, Modality, ThinkingLevel } from '@google/genai';
-import argon2 from 'argon2';
 import crypto from 'crypto';
 import fs from 'fs';
 import { createServer } from 'http';
@@ -998,23 +997,111 @@ function maskAccountNumber(acct: string): string {
   return '******';
 }
 
-async function hashPinArgon2id(pin: string): Promise<string> {
-  return argon2.hash(pin, {
-    type: argon2.argon2id,
-    memoryCost: 19456,
-    timeCost: 2,
-    parallelism: 1,
+type Argon2Like = {
+  argon2id: number;
+  hash: (plain: string, opts?: Record<string, unknown>) => Promise<string>;
+  verify: (hash: string, plain: string) => Promise<boolean>;
+};
+
+let argon2LoadAttempted = false;
+let cachedArgon2Module: Argon2Like | null = null;
+
+async function getArgon2Module(): Promise<Argon2Like | null> {
+  if (cachedArgon2Module) return cachedArgon2Module;
+  if (argon2LoadAttempted) return null;
+  argon2LoadAttempted = true;
+  try {
+    const pkgName = ['arg', 'on2'].join('');
+    const mod = (await import(/* @vite-ignore */ pkgName)) as { default?: Argon2Like } & Argon2Like;
+    const resolved = mod?.default?.hash ? mod.default : mod;
+    if (resolved && typeof resolved.hash === 'function' && typeof resolved.verify === 'function') {
+      cachedArgon2Module = resolved;
+      return resolved;
+    }
+  } catch {
+    // Native argon2 prebuild unavailable in this serverless runtime; use built-in Node crypto.scrypt
+  }
+  return null;
+}
+
+function hashPinScrypt(pin: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const salt = crypto.randomBytes(16).toString('hex');
+    crypto.scrypt(pin, salt, 32, (err, derivedKey) => {
+      if (err) {
+        reject(err);
+        return;
+      }
+      resolve(`$scrypt$${salt}$${derivedKey.toString('hex')}`);
+    });
   });
+}
+
+function verifyPinScrypt(storedHash: string, pin: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const parts = storedHash.split('$');
+    // ['', 'scrypt', salt, derivedHex]
+    if (parts.length !== 4 || parts[1] !== 'scrypt' || !parts[2] || !parts[3]) {
+      resolve(false);
+      return;
+    }
+    const salt = parts[2];
+    const expectedHex = parts[3];
+    crypto.scrypt(pin, salt, 32, (err, derivedKey) => {
+      if (err) {
+        resolve(false);
+        return;
+      }
+      try {
+        const expectedBuf = Buffer.from(expectedHex, 'hex');
+        if (expectedBuf.length !== derivedKey.length) {
+          resolve(false);
+          return;
+        }
+        resolve(crypto.timingSafeEqual(expectedBuf, derivedKey));
+      } catch {
+        resolve(false);
+      }
+    });
+  });
+}
+
+async function hashPinArgon2id(pin: string): Promise<string> {
+  const isServerlessRuntime = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  if (!isServerlessRuntime) {
+    const a2 = await getArgon2Module();
+    if (a2) {
+      try {
+        return await a2.hash(pin, {
+          type: a2.argon2id,
+          memoryCost: 19456,
+          timeCost: 2,
+          parallelism: 1,
+        });
+      } catch {
+        // Fallback to scrypt below
+      }
+    }
+  }
+  return hashPinScrypt(pin);
 }
 
 async function verifyPinArgon2id(hash: string, pin: string): Promise<boolean> {
   try {
+    if (hash.startsWith('$scrypt$')) {
+      return await verifyPinScrypt(hash, pin);
+    }
     if (hash.startsWith('$argon2')) {
-      return await argon2.verify(hash, pin);
+      const a2 = await getArgon2Module();
+      if (a2) {
+        return await a2.verify(hash, pin);
+      }
+      return false;
     }
     const sha = crypto.createHash('sha256').update(pin).digest('hex');
     if (hash === sha || hash === pin) return true;
-    return await argon2.verify(hash, pin);
+    const a2 = await getArgon2Module();
+    return a2 ? await a2.verify(hash, pin) : false;
   } catch {
     const sha = crypto.createHash('sha256').update(pin).digest('hex');
     return hash === sha || hash === pin;
@@ -1045,6 +1132,10 @@ async function migrateLegacyAccountPin(store: StoreShape, acc: StoredAccount): P
 }
 
 async function migrateAllLegacyAccountsOnBoot(): Promise<void> {
+  const isServerlessRuntime = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  if (isServerlessRuntime) {
+    return;
+  }
   const store = ensureStore();
   for (const acc of Object.values(store.accounts)) {
     await migrateLegacyAccountPin(store, acc);
@@ -3127,7 +3218,11 @@ function buildTrainedSupportSystemInstruction(accountContext: string, voiceMode 
 }
 
 export async function createExpressApp(): Promise<express.Express> {
-  await migrateAllLegacyAccountsOnBoot();
+  try {
+    await migrateAllLegacyAccountsOnBoot();
+  } catch (err) {
+    console.warn('[BOOT] Non-fatal legacy migration warning:', err);
+  }
   const app = express();
 
   // Comprehensive CORS Middleware for production domains (Vercel, custom domains, localhost)
@@ -14017,7 +14112,9 @@ export async function createExpressApp(): Promise<express.Express> {
     }
   );
 
-  if (process.env.NODE_ENV !== 'production') {
+  const isServerlessRuntime = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+
+  if (process.env.NODE_ENV !== 'production' && !isServerlessRuntime) {
     app.get('/manifest.webmanifest', (_req, res) => {
       res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
       res.json({
@@ -14057,17 +14154,31 @@ export async function createExpressApp(): Promise<express.Express> {
       });
     });
 
-    const { createServer: createViteServer } = await import('vite');
+    const vitePkg = ['vi', 'te'].join('');
+    const { createServer: createViteServer } = (await import(/* @vite-ignore */ vitePkg)) as {
+      createServer: (opts: Record<string, unknown>) => Promise<{ middlewares: express.RequestHandler }>;
+    };
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
+  } else if (isServerlessRuntime) {
+    app.use((_req, res) => {
+      res.status(404).json({ error: 'API endpoint not found.' });
+    });
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    const indexHtmlPath = path.join(distDir, 'index.html');
+    if (fs.existsSync(distDir)) {
+      app.use(express.static(distDir));
+    }
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+      if (fs.existsSync(indexHtmlPath)) {
+        res.sendFile(indexHtmlPath);
+      } else {
+        res.status(404).json({ error: 'Application build not found.' });
+      }
     });
   }
 
@@ -14080,10 +14191,15 @@ let appInitPromise: Promise<express.Express> | null = null;
 export async function getExpressApp(): Promise<express.Express> {
   if (cachedAppInstance) return cachedAppInstance;
   if (!appInitPromise) {
-    appInitPromise = createExpressApp().then((a) => {
-      cachedAppInstance = a;
-      return a;
-    });
+    appInitPromise = createExpressApp()
+      .then((a) => {
+        cachedAppInstance = a;
+        return a;
+      })
+      .catch((err) => {
+        appInitPromise = null;
+        throw err;
+      });
   }
   return appInitPromise;
 }
