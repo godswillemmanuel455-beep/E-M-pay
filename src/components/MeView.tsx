@@ -14,6 +14,8 @@ import {
   Hexagon,
   Settings,
   ShieldCheck,
+  ShoppingBag,
+  SlidersHorizontal,
   Store,
   User,
   Users,
@@ -68,6 +70,11 @@ export const MeView: React.FC<MeViewProps> = ({
       onClick: () => onSwitchTab('cards'),
     },
     {
+      label: 'Verified Marketplace',
+      icon: ShoppingBag,
+      onClick: () => onOpenModal({ kind: 'marketplace' }),
+    },
+    {
       label: 'My BizPayment',
       icon: Store,
       onClick: () => onOpenModal({ kind: 'business' }),
@@ -92,7 +99,7 @@ export const MeView: React.FC<MeViewProps> = ({
   ];
 
   return (
-    <div className="w-full pb-4 lg:pb-8 bg-gradient-to-b from-[#E5F7EF] via-[#F4F6F8] to-[#F4F6F8] min-h-full lg:min-h-0 lg:bg-none">
+    <div className="w-full pb-4 lg:pb-8 bg-gradient-to-b from-[#F5EBDD] via-[#F4F6F8] to-[#F4F6F8] min-h-full lg:min-h-0 lg:bg-none">
       {/* Top Profile Header */}
       <header className="px-4 lg:px-0 pt-4 pb-3 flex items-center justify-between gap-4">
         <button
@@ -130,7 +137,11 @@ export const MeView: React.FC<MeViewProps> = ({
             className="relative min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full hover:bg-black/5 text-[#1A1D23] transition-colors"
           >
             <Hexagon className="w-[21px] h-[21px] stroke-[1.9]" />
-            <span className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-[#EF4444]" />
+            {(!profile.preferences?.hasSecurityQuestion ||
+              !profile.preferences?.homepageVisited ||
+              !profile.preferences?.themesVisited) && (
+              <span className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-[#EF4444]" />
+            )}
           </button>
         </div>
       </header>
@@ -254,6 +265,15 @@ export const MeView: React.FC<MeViewProps> = ({
                 </button>
               ))}
             </div>
+            <div className="px-4 py-2.5 border-t border-[#BA7E44]/10 flex items-center justify-between gap-2 text-[12px] text-gray-600">
+              <span>Customer Service</span>
+              <a
+                href="mailto:support@fastdlexpress.com"
+                className="font-semibold text-[#9C6230] hover:underline"
+              >
+                support@fastdlexpress.com
+              </a>
+            </div>
           </section>
 
           {/* Invitation Card */}
@@ -305,6 +325,28 @@ export const MeView: React.FC<MeViewProps> = ({
                 <ChevronRight className="w-4 h-4 text-gray-400" />
               </div>
             </button>
+
+            {(profile.isAdmin ||
+              ['godswille922@gmail.com', 'godswillemmanuel455@gmail.com'].includes(
+                (profile.email || '').trim().toLowerCase()
+              )) && (
+              <button
+                type="button"
+                onClick={() => onOpenModal({ kind: 'admin' })}
+                className="w-full px-4 py-3.5 min-h-[54px] flex items-center justify-between gap-3 hover:bg-[#FAF7F2] transition-colors text-left"
+              >
+                <div className="flex items-center gap-3">
+                  <SlidersHorizontal className="w-5 h-5 text-[#BA7E44] stroke-[1.9]" />
+                  <span className="text-[14.5px] font-semibold text-[#1A1D23]">
+                    Admin Operations Console
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#9C6230]">
+                  <span>Manage App &amp; Promos</span>
+                  <ChevronRight className="w-4 h-4 text-[#BA7E44]" />
+                </div>
+              </button>
+            )}
           </section>
 
           {/* Sign Out Button */}

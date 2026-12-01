@@ -9,7 +9,7 @@ import type {
 } from '../types/banking';
 
 export const NIGERIAN_BANKS: string[] = [
-  'FastDL Bank Digital Services',
+  'E&M Pay Digital Services',
   'GTBank (Guaranty Trust Bank)',
   'Access Bank',
   'Zenith Bank',
@@ -17,6 +17,7 @@ export const NIGERIAN_BANKS: string[] = [
   'United Bank for Africa (UBA)',
   'Kuda Microfinance Bank',
   'Moniepoint Microfinance Bank',
+  'Opay',
   'MoMo Payment Service Bank',
   'PalmPay',
   'Fidelity Bank',
@@ -31,7 +32,7 @@ export const NIGERIAN_BANKS: string[] = [
 
 export const INITIAL_PROFILE: UserProfile = {
   firstName: 'USER',
-  fullName: 'FASTDL BANK USER',
+  fullName: 'E&M PAY USER',
   phone: '',
   normalizedPhone: '',
   accountNumber: '0000000000',

@@ -15,6 +15,8 @@ interface WealthViewProps {
   availableBalance: number;
   savingsGoals: SavingsGoal[];
   hideBalance: boolean;
+  autoSweepEnabled?: boolean;
+  interestAlertsEnabled?: boolean;
   onToggleHideBalance: () => void;
   onMoveSavings: (goalId: string, amount: number, direction: 'deposit' | 'withdraw') => string | null;
   onCreateGoal: (title: string, targetAmount: number) => void;
@@ -24,6 +26,8 @@ export const WealthView: React.FC<WealthViewProps> = ({
   availableBalance,
   savingsGoals,
   hideBalance,
+  autoSweepEnabled = false,
+  interestAlertsEnabled = true,
   onToggleHideBalance,
   onMoveSavings,
   onCreateGoal,
@@ -77,15 +81,20 @@ export const WealthView: React.FC<WealthViewProps> = ({
 
   return (
     <div className="w-full pb-4 lg:pb-8">
-      <header className="px-4 lg:px-0 py-4 flex items-center justify-between">
+      <header className="px-4 lg:px-0 py-4 flex items-center justify-between gap-2">
         <div>
           <h1 className="text-[19px] font-bold text-[#1A1D23]">Wealth &amp; Savings</h1>
-          <p className="text-[12.5px] text-gray-500">Daily interest paid every morning at 6:00 AM</p>
+          <p className="text-[12.5px] text-gray-500">
+            {interestAlertsEnabled
+              ? 'Daily interest alerts active at 6:00 AM'
+              : 'Daily interest paid at 6:00 AM (alerts muted)'}
+            {autoSweepEnabled ? ' · Auto-Save ON' : ''}
+          </p>
         </div>
         <button
           type="button"
           onClick={() => setCreatingGoal((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#BA7E44] hover:bg-[#9C6230] text-white text-[12.5px] font-semibold transition-colors"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#BA7E44] hover:bg-[#9C6230] text-white text-[12.5px] font-semibold transition-colors shrink-0"
         >
           <Plus className="w-4 h-4" />
           New Goal

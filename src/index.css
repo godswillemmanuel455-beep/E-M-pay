@@ -6,11 +6,179 @@
     --em-deep: #9C6230;
     --em-tint: #F5EBDD;
     --em-tint-soft: #FAF7F2;
+    --em-border: #EBDDC9;
+    --em-text-warm: #4A3525;
     --em-navy: #1A1D23;
-    --em-bg: #FAF7F2;
+    --em-bg: #F4F6F8;
     --em-surface: #FFFFFF;
     --em-text: #1A1D23;
     --em-muted: #6B7280;
+  }
+
+  :root[data-theme="emerald"] {
+    --em-primary: #00B875;
+    --em-deep: #009960;
+    --em-tint: #DDF7EC;
+    --em-tint-soft: #F1FBF7;
+    --em-border: #B7EBD6;
+    --em-text-warm: #065F46;
+    --em-bg: #F4F8F6;
+  }
+
+  :root[data-theme="classic-slate"] {
+    --em-primary: #2563EB;
+    --em-deep: #1D4ED8;
+    --em-tint: #DBEAFE;
+    --em-tint-soft: #EFF6FF;
+    --em-border: #BFDBFE;
+    --em-text-warm: #1E3A8A;
+    --em-bg: #F4F7FB;
+  }
+
+  :root[data-theme="dark-mode"] {
+    --em-primary: #D97706;
+    --em-deep: #B45309;
+    --em-tint: #1F2937;
+    --em-tint-soft: #111827;
+    --em-border: #374151;
+    --em-text-warm: #FBBF24;
+    --em-bg: #0B0F17;
+    --em-surface: #111827;
+    --em-text: #F9FAFB;
+    --em-muted: #9CA3AF;
+  }
+
+  :root[data-theme="emerald"] body,
+  :root[data-theme="emerald"] #root,
+  :root[data-theme="classic-slate"] body,
+  :root[data-theme="classic-slate"] #root,
+  :root[data-theme="dark-mode"] body,
+  :root[data-theme="dark-mode"] #root,
+  :root[data-theme="emerald"] .bg-\[\#F4F6F8\],
+  :root[data-theme="classic-slate"] .bg-\[\#F4F6F8\],
+  :root[data-theme="dark-mode"] .bg-\[\#F4F6F8\] {
+    background-color: var(--em-bg) !important;
+  }
+
+  :root[data-theme="dark-mode"] .bg-white,
+  :root[data-theme="dark-mode"] .bg-\[\#FFFFFF\] {
+    background-color: var(--em-surface) !important;
+    color: var(--em-text) !important;
+  }
+
+  :root[data-theme="dark-mode"] .text-\[\#1A1D23\] {
+    color: #F9FAFB !important;
+  }
+
+  :root[data-theme="dark-mode"] .text-gray-600,
+  :root[data-theme="dark-mode"] .text-gray-500 {
+    color: #9CA3AF !important;
+  }
+
+  :root[data-theme="dark-mode"] .border-gray-100,
+  :root[data-theme="dark-mode"] .border-gray-200 {
+    border-color: #374151 !important;
+  }
+
+  :root[data-theme="emerald"] .bg-\[\#BA7E44\],
+  :root[data-theme="classic-slate"] .bg-\[\#BA7E44\] {
+    background-color: var(--em-primary) !important;
+  }
+
+  :root[data-theme="emerald"] .hover\:bg-\[\#9C6230\]:hover,
+  :root[data-theme="classic-slate"] .hover\:bg-\[\#9C6230\]:hover {
+    background-color: var(--em-deep) !important;
+  }
+
+  :root[data-theme="emerald"] .text-\[\#BA7E44\],
+  :root[data-theme="classic-slate"] .text-\[\#BA7E44\] {
+    color: var(--em-primary) !important;
+  }
+
+  :root[data-theme="emerald"] .text-\[\#9C6230\],
+  :root[data-theme="classic-slate"] .text-\[\#9C6230\] {
+    color: var(--em-deep) !important;
+  }
+
+  :root[data-theme="emerald"] .text-\[\#4A3525\],
+  :root[data-theme="classic-slate"] .text-\[\#4A3525\] {
+    color: var(--em-text-warm) !important;
+  }
+
+  :root[data-theme="emerald"] .bg-\[\#F5EBDD\],
+  :root[data-theme="classic-slate"] .bg-\[\#F5EBDD\] {
+    background-color: var(--em-tint) !important;
+  }
+
+  :root[data-theme="emerald"] .hover\:bg-\[\#F5EBDD\]:hover,
+  :root[data-theme="classic-slate"] .hover\:bg-\[\#F5EBDD\]:hover,
+  :root[data-theme="emerald"] .hover\:bg-\[\#F5EBDD\]\/50:hover,
+  :root[data-theme="classic-slate"] .hover\:bg-\[\#F5EBDD\]\/50:hover,
+  :root[data-theme="emerald"] .hover\:bg-\[\#F5EBDD\]\/60:hover,
+  :root[data-theme="classic-slate"] .hover\:bg-\[\#F5EBDD\]\/60:hover,
+  :root[data-theme="emerald"] .hover\:bg-\[\#EBDDC9\]:hover,
+  :root[data-theme="classic-slate"] .hover\:bg-\[\#EBDDC9\]:hover {
+    background-color: var(--em-tint) !important;
+  }
+
+  :root[data-theme="emerald"] .bg-\[\#FAF7F2\],
+  :root[data-theme="classic-slate"] .bg-\[\#FAF7F2\],
+  :root[data-theme="emerald"] .bg-\[\#FAF5EE\],
+  :root[data-theme="classic-slate"] .bg-\[\#FAF5EE\],
+  :root[data-theme="emerald"] .bg-\[\#FDF8F3\],
+  :root[data-theme="classic-slate"] .bg-\[\#FDF8F3\] {
+    background-color: var(--em-tint-soft) !important;
+  }
+
+  :root[data-theme="emerald"] .bg-\[\#EBDDC9\],
+  :root[data-theme="classic-slate"] .bg-\[\#EBDDC9\] {
+    background-color: var(--em-border) !important;
+  }
+
+  :root[data-theme="emerald"] .from-\[\#BA7E44\],
+  :root[data-theme="classic-slate"] .from-\[\#BA7E44\] {
+    --tw-gradient-from: var(--em-primary) var(--tw-gradient-from-position) !important;
+    --tw-gradient-to: rgb(255 255 255 / 0) var(--tw-gradient-to-position) !important;
+    --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important;
+  }
+
+  :root[data-theme="emerald"] .to-\[\#9C6230\],
+  :root[data-theme="classic-slate"] .to-\[\#9C6230\] {
+    --tw-gradient-to: var(--em-deep) var(--tw-gradient-to-position) !important;
+  }
+
+  :root[data-theme="emerald"] .from-\[\#F5EBDD\],
+  :root[data-theme="classic-slate"] .from-\[\#F5EBDD\] {
+    --tw-gradient-from: var(--em-tint) var(--tw-gradient-from-position) !important;
+    --tw-gradient-to: rgb(255 255 255 / 0) var(--tw-gradient-to-position) !important;
+    --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important;
+  }
+
+  :root[data-theme="emerald"] .to-\[\#FAF7F2\],
+  :root[data-theme="classic-slate"] .to-\[\#FAF7F2\] {
+    --tw-gradient-to: var(--em-tint-soft) var(--tw-gradient-to-position) !important;
+  }
+
+  :root[data-theme="emerald"] .border-\[\#BA7E44\],
+  :root[data-theme="classic-slate"] .border-\[\#BA7E44\] {
+    border-color: var(--em-primary) !important;
+  }
+
+  :root[data-theme="emerald"] .border-\[\#EBDDC9\],
+  :root[data-theme="classic-slate"] .border-\[\#EBDDC9\],
+  :root[data-theme="emerald"] .border-\[\#F0E5D8\],
+  :root[data-theme="classic-slate"] .border-\[\#F0E5D8\] {
+    border-color: var(--em-border) !important;
+  }
+
+  :root[data-theme="emerald"] .accent-\[\#BA7E44\],
+  :root[data-theme="classic-slate"] .accent-\[\#BA7E44\] {
+    accent-color: var(--em-primary) !important;
+  }
+
+  :root[data-theme="emerald"] .focus\:ring-\[\#BA7E44\]:focus,
+  :root[data-theme="classic-slate"] .focus\:ring-\[\#BA7E44\]:focus {
+    --tw-ring-color: var(--em-primary) !important;
   }
 
   html,

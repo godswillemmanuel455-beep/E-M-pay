@@ -24,12 +24,8 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
     function isOwner(userId) {
-      return isVerifiedUser() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
     }
 
     function hasValidParentWalletAfter(userId) {
@@ -75,13 +71,18 @@ service cloud.firestore {
         'dailyTransferLimit', 'createdAt', 'updatedAt'
       ])
       && data.keys().hasOnly([
-        'ownerId', 'fullName', 'phone', 'accountNumber', 'email', 'hasPin',
+        'ownerId', 'fullName', 'phone', 'normalizedPhone', 'accountNumber', 'email', 'hasPin',
         'bvnVerified', 'ninVerified', 'biometricsEnabled', 'twoFactorEnabled',
-        'dailyTransferLimit', 'createdAt', 'updatedAt'
+        'dailyTransferLimit', 'address', 'dateOfBirth', 'gender',
+        'kycTier', 'verificationStatus', 'verificationType',
+        'virtualAccountNumber', 'virtualAccountBankName', 'virtualAccountName', 'virtualAccountOrderRef',
+        'pinHash', 'deviceSecretHash',
+        'createdAt', 'updatedAt'
       ])
       && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == userId && data.ownerId == request.auth.uid
       && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100
       && data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 30
+      && (!('normalizedPhone' in data) || (data.normalizedPhone is string && data.normalizedPhone.size() >= 10 && data.normalizedPhone.size() <= 20 && data.normalizedPhone.matches('^[0-9]{10,20}$')))
       && data.accountNumber is string && data.accountNumber.size() == 10 && data.accountNumber.matches('^[0-9]{10}$')
       && data.email is string && data.email.size() <= 120
       && (!('hasPin' in data) || data.hasPin is bool)
@@ -90,6 +91,18 @@ service cloud.firestore {
       && data.biometricsEnabled is bool
       && data.twoFactorEnabled is bool
       && data.dailyTransferLimit is number && data.dailyTransferLimit >= 50000 && data.dailyTransferLimit <= 5000000
+      && (!('address' in data) || (data.address is string && data.address.size() <= 200))
+      && (!('dateOfBirth' in data) || (data.dateOfBirth is string && data.dateOfBirth.size() <= 30))
+      && (!('gender' in data) || (data.gender is string && data.gender.size() <= 30))
+      && (!('kycTier' in data) || (data.kycTier is string && data.kycTier in ['Tier 1', 'Tier 2', 'Tier 3']))
+      && (!('verificationStatus' in data) || (data.verificationStatus is string && data.verificationStatus in ['not_verified', 'pending', 'successful', 'failed']))
+      && (!('verificationType' in data) || (data.verificationType is string && data.verificationType in ['bvn', 'nin', 'none']))
+      && (!('virtualAccountNumber' in data) || (data.virtualAccountNumber is string && data.virtualAccountNumber.size() <= 30))
+      && (!('virtualAccountBankName' in data) || (data.virtualAccountBankName is string && data.virtualAccountBankName.size() <= 100))
+      && (!('virtualAccountName' in data) || (data.virtualAccountName is string && data.virtualAccountName.size() <= 120))
+      && (!('virtualAccountOrderRef' in data) || (data.virtualAccountOrderRef is string && data.virtualAccountOrderRef.size() <= 100))
+      && (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 200))
+      && (!('deviceSecretHash' in data) || (data.deviceSecretHash is string && data.deviceSecretHash.size() <= 128))
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
     }
@@ -114,8 +127,8 @@ service cloud.firestore {
         'transfer', 'deposit', 'airtime', 'data', 'tv', 'betting', 'savings', 'loan', 'reward'
       ]
       && data.timestampLabel is string && data.timestampLabel.size() >= 1 && data.timestampLabel.size() <= 60
-      && data.reference is string && data.reference.size() >= 4 && data.reference.size() <= 40 && data.reference.matches('^[A-Z0-9]+$')
-      && data.status is string && data.status.size() <= 20 && data.status in ['Successful', 'Pending', 'Failed']
+      && data.reference is string && data.reference.size() >= 4 && data.reference.size() <= 64 && data.reference.matches('^[A-Za-z0-9_\\-]+$')
+      && data.status is string && data.status.size() <= 20 && data.status in ['Successful', 'Pending', 'Failed', 'Reversed']
       && (!('note' in data) || (data.note is string && data.note.size() <= 140))
       && data.createdAt is timestamp;
     }
@@ -198,12 +211,11 @@ service cloud.firestore {
         && isValidWalletSummary(incoming(), userId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
-        && incoming().tier == existing().tier
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'firstName', 'balance', 'earnedToday', 'businessSalesToday',
+          'firstName', 'tier', 'balance', 'earnedToday', 'businessSalesToday',
           'cashbackBalance', 'checkedInToday', 'hideBalance',
-          'loanActiveBalance', 'updatedAt'
+          'loanEligibleLimit', 'loanActiveBalance', 'loanDueDate', 'updatedAt'
         ]);
       allow delete: if false;
 
@@ -222,10 +234,16 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().accountNumber == existing().accountNumber
+          && incoming().phone == existing().phone
+          && (!('normalizedPhone' in existing()) || ('normalizedPhone' in incoming() && incoming().normalizedPhone == existing().normalizedPhone))
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'email', 'hasPin', 'biometricsEnabled', 'twoFactorEnabled',
-            'dailyTransferLimit', 'updatedAt'
+            'fullName', 'email', 'hasPin', 'biometricsEnabled', 'twoFactorEnabled',
+            'bvnVerified', 'ninVerified', 'dailyTransferLimit',
+            'address', 'dateOfBirth', 'gender',
+            'kycTier', 'verificationStatus', 'verificationType',
+            'virtualAccountNumber', 'virtualAccountBankName', 'virtualAccountName', 'virtualAccountOrderRef',
+            'pinHash', 'deviceSecretHash', 'updatedAt'
           ]);
         allow delete: if false;
       }
@@ -238,7 +256,18 @@ service cloud.firestore {
           && isValidTransaction(incoming(), userId)
           && incoming().createdAt == request.time
           && hasValidParentWalletAfter(userId);
-        allow update, delete: if false;
+        allow update: if isValidId(userId) && isValidId(transactionId)
+          && isOwner(userId)
+          && isValidTransaction(incoming(), userId)
+          && existing().status == 'Pending'
+          && incoming().status in ['Successful', 'Failed', 'Reversed']
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().amount == existing().amount
+          && incoming().reference == existing().reference
+          && incoming().type == existing().type
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note']);
+        allow delete: if false;
       }
 
       match /savingsGoals/{goalId} {

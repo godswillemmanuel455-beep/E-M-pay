@@ -201,9 +201,26 @@ export function renderReceiptCanvas(
   ctx.font = '800 54px system-ui, -apple-system, sans-serif';
   ctx.fillText(formattedAmount, width / 2, cardY + 235);
 
-  ctx.fillStyle = '#1A1D23';
+  const displayStatus =
+    tx.status === 'Pending'
+      ? 'Processing'
+      : tx.status === 'Initiated'
+      ? 'Initiated'
+      : tx.status === 'Failed'
+      ? 'Failed'
+      : tx.status === 'Reversed'
+      ? 'Reversed'
+      : tx.status;
+  ctx.fillStyle =
+    tx.status === 'Successful'
+      ? '#1A1D23'
+      : tx.status === 'Initiated' || tx.status === 'Processing' || tx.status === 'Pending' || tx.status === 'To be paid'
+      ? '#B45309'
+      : tx.status === 'Reversed'
+      ? '#6D28D9'
+      : '#DC2626';
   ctx.font = '600 32px system-ui, -apple-system, sans-serif';
-  ctx.fillText(tx.status, width / 2, cardY + 286);
+  ctx.fillText(displayStatus, width / 2, cardY + 286);
 
   ctx.fillStyle = '#6B7280';
   ctx.font = '500 22px system-ui, -apple-system, sans-serif';
@@ -267,7 +284,7 @@ export function renderReceiptCanvas(
   ctx.fillStyle = '#6B7280';
   ctx.font = '500 22px system-ui, -apple-system, sans-serif';
   const disclaimer =
-    'Enjoy a better life with E&M Pay. Get free transfers, withdrawals, bill payments, instant loans, and good annual interest on your savings. E&M Pay Digital Services keeps every transaction fast and secure.';
+    'FastDL Digital Banking — Fast. Secure. Reliable. Get free transfers, withdrawals, bill payments, and high savings interest. FastDL Bank keeps every transaction fast and secure.';
   const footerLines = wrapLines(ctx, disclaimer, cardW - padX * 2);
   footerLines.forEach((line, idx) => {
     ctx.fillText(line, leftX, footerY + idx * 34);

@@ -20,8 +20,11 @@ import type { Transaction, UserProfile } from '../types/banking';
 import type { BackendAccountPayload } from './AuthScreens';
 import {
   autoCheckDepositApi,
+  createFlwBankTransferDepositApi,
   createFlwCheckoutDepositApi,
+  type FlwDepositRecord,
   getFundingOverviewApi,
+  verifyFlwDepositApi,
   verifyKycAndGenerateVirtualAccountApi,
   type VirtualAccountInfo,
 } from '../utils/authApi';
@@ -29,6 +32,8 @@ import {
 interface AddMoneyPageProps {
   balance: number;
   profile: UserProfile;
+  frozen?: boolean;
+  depositsEnabled?: boolean;
   initialVirtualAccount?: VirtualAccountInfo | null;
   onBack: () => void;
   onOpenHistory: () => void;
@@ -42,6 +47,8 @@ interface AddMoneyPageProps {
 export const AddMoneyPage: React.FC<AddMoneyPageProps> = ({
   balance,
   profile,
+  frozen = false,
+  depositsEnabled = true,
   initialVirtualAccount = null,
   onBack,
   onOpenHistory,
@@ -49,6 +56,10 @@ export const AddMoneyPage: React.FC<AddMoneyPageProps> = ({
   onVirtualAccountCreated,
 }) => {
   const [amount, setAmount] = useState('1000');
+  const [oneTimeAmount, setOneTimeAmount] = useState('1000');
+  const [creatingBankTransfer, setCreatingBankTransfer] = useState(false);
+  const [verifyingOneTime, setVerifyingOneTime] = useState(false);
+  const [pendingBankDeposit, setPendingBankDeposit] = useState<FlwDepositRecord | null>(null);
   const [showCardTopup, setShowCardTopup] = useState(false);
   const [creatingCheckout, setCreatingCheckout] = useState(false);
   const [idType, setIdType] = useState<'bvn' | 'nin'>(
@@ -63,7 +74,7 @@ export const AddMoneyPage: React.FC<AddMoneyPageProps> = ({
   const [virtualAccount, setVirtualAccount] = useState<VirtualAccountInfo | null>(
     initialVirtualAccount
   );
-  const [copiedKey, setCopiedKey] = useState<'permanent' | 'share' | 'wallet' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'permanent' | 'share' | 'wallet' | 'onetime' | null>(null);
 
   // Load existing permanent virtual account or pending transfer account
   useEffect(() => {
@@ -87,6 +98,10 @@ export const AddMoneyPage: React.FC<AddMoneyPageProps> = ({
 
       if (overview.deposit) {
         setAmount(String(overview.deposit.expectedAmount));
+        if (overview.deposit.method === 'bank_transfer' && overview.deposit.transferAccount) {
+          setPendingBankDeposit(overview.deposit);
+          setOneTimeAmount(String(overview.deposit.expectedAmount));
+        }
       }
 
       setInitializing(false);
@@ -104,6 +119,7 @@ export const AddMoneyPage: React.FC<AddMoneyPageProps> = ({
     const interval = window.setInterval(() => {
       void autoCheckDepositApi(profile.normalizedPhone).then((res) => {
         if (res.ok && res.data.credited && res.data.account && res.data.transaction) {
+          setPendingBankDeposit(null);
           onDepositCredited(res.data.account, res.data.transaction as Transaction);
           setStatusMessage(
             `Deposit of ${formatNaira(res.data.amount ?? 0)} received and credited to your wallet automatically!`
@@ -115,11 +131,62 @@ export const AddMoneyPage: React.FC<AddMoneyPageProps> = ({
     return () => window.clearInterval(interval);
   }, [profile.normalizedPhone, onDepositCredited]);
 
-  const handleCopy = (text: string, key: 'permanent' | 'share' | 'wallet') => {
+  const handleCopy = (text: string, key: 'permanent' | 'share' | 'wallet' | 'onetime') => {
     if (!text) return;
     navigator.clipboard?.writeText(text);
     setCopiedKey(key);
     window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
+  };
+
+  const handleCreateOneTimeBankTransfer = async () => {
+    const numAmt = Number(oneTimeAmount);
+    if (!profile.normalizedPhone || !Number.isFinite(numAmt) || numAmt < 100) {
+      setStatusMessage('Enter at least ₦100 to generate a real bank transfer account.');
+      return;
+    }
+    setCreatingBankTransfer(true);
+    setStatusMessage('');
+    try {
+      const res = await createFlwBankTransferDepositApi({
+        normalizedPhone: profile.normalizedPhone,
+        amount: numAmt,
+      });
+      if (!res.ok || !res.data.deposit) {
+        setStatusMessage(res.data.error || 'Could not generate a bank transfer account right now.');
+        return;
+      }
+      setPendingBankDeposit(res.data.deposit);
+    } finally {
+      setCreatingBankTransfer(false);
+    }
+  };
+
+  const handleVerifyOneTimeTransfer = async () => {
+    if (!profile.normalizedPhone || !pendingBankDeposit || verifyingOneTime) return;
+    setVerifyingOneTime(true);
+    try {
+      const res = await verifyFlwDepositApi({
+        normalizedPhone: profile.normalizedPhone,
+        txRef: pendingBankDeposit.txRef,
+      });
+      if (res.ok && res.data.status === 'credited' && res.data.account && res.data.transaction) {
+        setPendingBankDeposit(null);
+        onDepositCredited(res.data.account, res.data.transaction as Transaction);
+        setStatusMessage(
+          `Real transfer of ${formatNaira(pendingBankDeposit.expectedAmount)} verified and credited to your wallet!`
+        );
+      } else if (res.data.status === 'failed') {
+        setPendingBankDeposit(null);
+        setStatusMessage(res.data.error || 'Bank transfer payment expired or failed.');
+      } else {
+        setStatusMessage(
+          res.data.message ||
+            'Waiting for Flutterwave to settle the bank transfer. Once you send the money, it credits within seconds.'
+        );
+      }
+    } finally {
+      setVerifyingOneTime(false);
+    }
   };
 
   const handleShareDetails = () => {
@@ -211,6 +278,17 @@ export const AddMoneyPage: React.FC<AddMoneyPageProps> = ({
 
       {/* Main Content */}
       <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4 max-w-xl mx-auto w-full">
+        {(frozen || !depositsEnabled) && (
+          <div className="p-3.5 rounded-2xl bg-[#FFF1F2] border border-[#FECDD3] text-xs font-semibold text-[#991B1B] flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 text-[#E11D48] mt-0.5" />
+            <span>
+              {frozen
+                ? 'Your account is currently frozen by an administrator. Contact support@fastdlexpress.com for assistance.'
+                : 'Real money deposits are temporarily paused by Admin maintenance. Please check back shortly.'}
+            </span>
+          </div>
+        )}
+
         {/* Status Toast */}
         {statusMessage && (
           <div className="p-3.5 rounded-2xl bg-[#F5EBDD] border border-[#BA7E44]/30 text-xs font-semibold text-[#9C6230] flex items-center gap-2 animate-in fade-in">
@@ -472,6 +550,125 @@ export const AddMoneyPage: React.FC<AddMoneyPageProps> = ({
               </form>
             )}
           </div>
+        </div>
+
+        {/* INSTANT ONE-TIME FLUTTERWAVE BANK TRANSFER (Works without BVN/NIN) */}
+        <div className="bg-white rounded-3xl p-5 shadow-sm border border-[#F0E5D8] space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-emerald-50 flex items-center justify-center text-emerald-700 shrink-0">
+                <Zap className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-[14.5px] font-bold text-[#1A1D23]">
+                  Instant Bank Transfer Deposit
+                </h3>
+                <p className="text-[12px] text-gray-500">
+                  Get a real Flutterwave bank account now — transfer from any bank app.
+                </p>
+              </div>
+            </div>
+            <span className="text-[10.5px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 shrink-0">
+              Live NGN
+            </span>
+          </div>
+
+          {pendingBankDeposit?.transferAccount ? (
+            <div className="p-4 rounded-2xl bg-[#FAF7F2] border border-[#BA7E44]/25 space-y-3">
+              <div className="flex items-center justify-between text-xs text-gray-600">
+                <span>Transfer exact amount to:</span>
+                <strong className="text-[#9C6230] text-sm tabular-nums">
+                  {formatNaira(pendingBankDeposit.transferAmount || pendingBankDeposit.expectedAmount)}
+                </strong>
+              </div>
+              <div className="bg-white rounded-xl p-3 border border-[#F0E5D8] flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-[11px] font-semibold text-gray-500">
+                    {pendingBankDeposit.transferBank || 'Partner Bank'}
+                  </div>
+                  <div className="text-xl font-bold font-mono-tabular text-[#1A1D23] tracking-wider">
+                    {pendingBankDeposit.transferAccount}
+                  </div>
+                  {pendingBankDeposit.accountExpiration && (
+                    <div className="text-[10.5px] text-gray-400 mt-0.5">
+                      Expires: {pendingBankDeposit.accountExpiration}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleCopy(pendingBankDeposit.transferAccount || '', 'onetime')}
+                  className="h-9 px-3 rounded-xl bg-[#F5EBDD] hover:bg-[#EBDDC9] text-[#9C6230] text-xs font-bold flex items-center gap-1.5 shrink-0"
+                >
+                  {copiedKey === 'onetime' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedKey === 'onetime' ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleVerifyOneTimeTransfer()}
+                  disabled={verifyingOneTime}
+                  className="flex-1 h-10 rounded-xl bg-[#BA7E44] hover:bg-[#9C6230] text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"
+                >
+                  {verifyingOneTime ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  {verifyingOneTime ? 'Verifying with Bank...' : "I've Sent the Money"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPendingBankDeposit(null)}
+                  className="h-10 px-3 rounded-xl bg-white border border-gray-200 text-xs font-semibold text-gray-600 hover:bg-gray-50"
+                >
+                  New Amount
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-4 gap-2">
+                {['500', '1000', '5000', '10000'].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setOneTimeAmount(preset)}
+                    className={`h-8 rounded-xl text-xs font-bold tabular-nums transition-colors ${
+                      oneTimeAmount === preset
+                        ? 'bg-[#BA7E44] text-white'
+                        : 'bg-[#FAF7F2] text-[#1A1D23] hover:bg-[#F5EBDD]'
+                    }`}
+                  >
+                    ₦{Number(preset).toLocaleString()}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={100}
+                  value={oneTimeAmount}
+                  onChange={(e) => setOneTimeAmount(e.target.value)}
+                  placeholder="Amount (min ₦100)"
+                  className="flex-1 h-11 px-3.5 rounded-2xl bg-[#FAF7F2] border border-[#F0E5D8] text-sm font-bold tabular-nums text-[#1A1D23] outline-none focus:ring-2 focus:ring-[#BA7E44]/30"
+                />
+                <button
+                  type="button"
+                  disabled={creatingBankTransfer || Number(oneTimeAmount) < 100}
+                  onClick={() => void handleCreateOneTimeBankTransfer()}
+                  className="h-11 px-4 rounded-2xl bg-[#BA7E44] hover:bg-[#9C6230] disabled:opacity-50 text-white text-xs font-bold whitespace-nowrap flex items-center gap-1.5"
+                >
+                  {creatingBankTransfer ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    'Get Account No.'
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* TOP-UP WITH CARD / CHECKOUT CARD */}

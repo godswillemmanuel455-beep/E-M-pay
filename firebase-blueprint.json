@@ -123,6 +123,59 @@
         "dailyTransferLimit": {
           "type": "number"
         },
+        "normalizedPhone": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^[0-9]{10,20}$"
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "dateOfBirth": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "gender": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "kycTier": {
+          "type": "string",
+          "enum": ["Tier 1", "Tier 2", "Tier 3"]
+        },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["not_verified", "pending", "successful", "failed"]
+        },
+        "verificationType": {
+          "type": "string",
+          "enum": ["bvn", "nin", "none"]
+        },
+        "virtualAccountNumber": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "virtualAccountBankName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "virtualAccountName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "virtualAccountOrderRef": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "pinHash": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "deviceSecretHash": {
+          "type": "string",
+          "maxLength": 128
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -194,12 +247,12 @@
         },
         "reference": {
           "type": "string",
-          "maxLength": 40,
-          "pattern": "^[A-Z0-9]+$"
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_\\-]+$"
         },
         "status": {
           "type": "string",
-          "enum": ["Successful", "Pending", "Failed"]
+          "enum": ["Successful", "Pending", "Failed", "Reversed"]
         },
         "note": {
           "type": "string",

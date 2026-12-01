@@ -24,7 +24,8 @@ export interface Transaction {
   category: TransactionCategory;
   timestamp: string;
   reference: string;
-  status: 'Successful' | 'Pending' | 'Failed' | 'To be paid' | 'Reversed';
+  status: 'Initiated' | 'Processing' | 'Successful' | 'Failed' | 'Reversed' | 'Pending' | 'To be paid';
+  fee?: number;
   note?: string;
 }
 
@@ -97,6 +98,52 @@ export interface LoanState {
   application?: LoanApplicationInfo;
 }
 
+export interface UserSettingsPreferences {
+  pushNotificationsEnabled?: boolean;
+  biometricLoginEnabled?: boolean;
+  biometricTransferEnabled?: boolean;
+  biometricEnrolledAt?: string;
+  biometricCredentialId?: string;
+  biometricHardwareMode?: 'hardware' | 'preview';
+  appLockOnLaunch?: boolean;
+  smsAlertsEnabled?: boolean;
+  emailAlertsEnabled?: boolean;
+  clipboardAccessEnabled?: boolean;
+  autoLockMinutes?: number;
+  hideBalanceOnLaunch?: boolean;
+  showQuickActions?: boolean;
+  showRecentTransactions?: boolean;
+  savingsAutoSweep?: boolean;
+  savingsInterestAlerts?: boolean;
+  securityPlusEnabled?: boolean;
+  themeAccent?: 'warm-gold' | 'emerald' | 'classic-slate' | 'dark-mode';
+  aiVoicePersona?: 'child' | 'female' | 'male';
+  securityQuestion?: string;
+  hasSecurityQuestion?: boolean;
+  homepageVisited?: boolean;
+  themesVisited?: boolean;
+}
+
+export interface StampDutySettings {
+  enabled: boolean;
+  amount: number;
+  minBalance: number;
+  autoMonthlyEnabled: boolean;
+  lastRunMonth?: string;
+  lastRunAt?: string;
+  lastRunCount?: number;
+  totalCollected?: number;
+  lastSummary?: string;
+}
+
+export interface LiveAppSettings {
+  depositsEnabled: boolean;
+  bankTransfersEnabled: boolean;
+  emPayTransfersEnabled: boolean;
+  stampDuty?: StampDutySettings;
+  updatedAt?: string;
+}
+
 export interface UserProfile {
   firstName: string;
   fullName: string;
@@ -120,6 +167,95 @@ export interface UserProfile {
   twoFactorEnabled: boolean;
   dailyTransferLimit: number;
   hasPin?: boolean;
+  isAdmin?: boolean;
+  referralCode?: string;
+  referredBy?: string;
+  preferences?: UserSettingsPreferences;
+}
+
+export type MarketplaceVendorStatus = 'none' | 'pending' | 'approved' | 'rejected';
+
+export interface MarketplaceVendorApplication {
+  id: string;
+  normalizedPhone: string;
+  ownerName: string;
+  storeName: string;
+  whatsappNumber: string;
+  category: string;
+  businessAddress: string;
+  businessDescription: string;
+  pickupLat?: number | null;
+  pickupLng?: number | null;
+  idType: 'NIN' | 'BVN' | 'Govt ID' | 'CAC';
+  idNumberMasked: string;
+  idDocImageDataUrl: string;
+  storeProofImageDataUrl: string;
+  status: 'pending' | 'approved' | 'rejected';
+  rejectionReason?: string;
+  submittedAt: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
+}
+
+export interface MarketplaceProduct {
+  id: string;
+  vendorPhone: string;
+  storeName: string;
+  whatsappNumber: string;
+  vendorAddress?: string;
+  vendorLat?: number | null;
+  vendorLng?: number | null;
+  vendorVerified: boolean;
+  title: string;
+  description: string;
+  category: string;
+  price: number;
+  stock: number;
+  deliveryNote: string;
+  imageDataUrl?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  rejectionReason?: string;
+  createdAt: string;
+  approvedAt?: string;
+  updatedAt: string;
+}
+
+export interface MarketplaceLiveLocation {
+  active: boolean;
+  lat: number | null;
+  lng: number | null;
+  accuracy?: number;
+  updatedAt?: string;
+  expiresAt?: string;
+  durationMinutes?: number;
+  trail?: Array<{ lat: number; lng: number; at: string }>;
+}
+
+export interface MarketplaceOrder {
+  id: string;
+  productId: string;
+  productTitle: string;
+  productImageDataUrl?: string;
+  unitPrice: number;
+  quantity: number;
+  totalAmount: number;
+  buyerPhone: string;
+  buyerName: string;
+  buyerPhoneDisplay: string;
+  vendorPhone: string;
+  storeName: string;
+  vendorWhatsapp: string;
+  vendorLat?: number | null;
+  vendorLng?: number | null;
+  vendorAddress?: string;
+  paymentMode: 'delivery_before_payment';
+  status: 'awaiting_delivery' | 'out_for_delivery' | 'delivered_paid' | 'cancelled';
+  deliveryAddressNote: string;
+  liveLocation: MarketplaceLiveLocation;
+  buyerPaidAt?: string;
+  paymentReference?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type ModalType =
@@ -143,4 +279,7 @@ export type ModalType =
   | { kind: 'more-services' }
   | { kind: 'business' }
   | { kind: 'ussd' }
-  | { kind: 'ojunior' };
+  | { kind: 'ojunior' }
+  | { kind: 'marketplace'; initialTab?: 'explore' | 'orders' | 'sell' }
+  | { kind: 'admin' };
+

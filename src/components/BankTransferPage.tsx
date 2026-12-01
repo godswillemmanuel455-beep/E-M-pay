@@ -16,6 +16,7 @@ import {
   Monitor,
   PiggyBank,
   Plus,
+  RefreshCw,
   Search,
   Share2,
   ShieldCheck,
@@ -26,23 +27,53 @@ import {
   Utensils,
   X,
   Zap,
+  Fingerprint,
+  Sparkles,
 } from 'lucide-react';
 import { formatNaira, NIGERIAN_BANKS } from '../data/initialState';
-import type { Beneficiary, Transaction, UserProfile } from '../types/banking';
+import type { Beneficiary, LiveAppSettings, Transaction, UserProfile } from '../types/banking';
 import {
+  fetchBankTransferFeeApi,
   fetchNigerianBanksApi,
+  generateIdempotencyKey,
   lookupAccountAcrossBanksApi,
   lookupEmPayAccountApi,
   resolveOtherBankAccountApi,
   type BankAccountMatch,
   type BankDirectoryItem,
+  type BankTransferDiagnosticFundingSource,
 } from '../utils/authApi';
+import { verifyPhoneFingerprint } from '../utils/biometric';
+import { dispatchPhoneNotification } from '../utils/phoneNotifications';
 import { OPayLogo } from './OPayLogo';
+
+interface TransferActionResult {
+  error?: string;
+  transaction?: Transaction;
+  requiresStepUp?: boolean;
+  riskScore?: number;
+  riskSignals?: string[];
+  challengeId?: string;
+  maskedEmail?: string;
+  reason?: string;
+  otpCode?: string;
+  uncertain?: boolean;
+  requiresVerification?: boolean;
+  providerRejected?: boolean;
+  providerHttpStatus?: number | null;
+  providerMessage?: string;
+  errorCode?: string;
+  diagnosticHint?: string;
+  outboundIp?: string | null;
+  fundingSource?: BankTransferDiagnosticFundingSource | null;
+}
 
 interface BankTransferPageProps {
   mode?: 'opay' | 'bank';
   balance: number;
   profile: UserProfile;
+  frozen?: boolean;
+  liveAppSettings?: LiveAppSettings | null;
   beneficiaries: Beneficiary[];
   transactions: Transaction[];
   onBack: () => void;
@@ -59,15 +90,24 @@ interface BankTransferPageProps {
     amount: number;
     note?: string;
     pin: string;
-  }) =>
-    | Promise<{ error?: string; transaction?: Transaction }>
-    | { error?: string; transaction?: Transaction };
+    idempotencyKey?: string;
+    stepUpChallengeId?: string;
+    stepUpOtpCode?: string;
+    faceSignature?: number[];
+    livenessPassed?: boolean;
+  }) => Promise<TransferActionResult> | TransferActionResult;
   onEmPayTransfer?: (params: {
     recipientIdentifier: string;
     amount: number;
     note?: string;
     pin: string;
-  }) => Promise<{ error?: string; transaction?: Transaction }>;
+    idempotencyKey?: string;
+    stepUpChallengeId?: string;
+    stepUpOtpCode?: string;
+    faceSignature?: number[];
+    livenessPassed?: boolean;
+  }) => Promise<TransferActionResult>;
+  onRefreshStatus?: (transaction: Transaction) => Promise<Transaction | undefined>;
   onCompleteReceipt: (transaction: Transaction) => void;
 }
 
@@ -79,7 +119,7 @@ interface BankNetworkStatus {
 }
 
 const DEFAULT_OTHER_BANKS: BankDirectoryItem[] = NIGERIAN_BANKS.filter(
-  (b) => b !== 'E&M Pay Digital Services'
+  (b) => b !== 'E&M Pay Digital Services' && b !== 'FastDL Bank Digital Services'
 ).map((name) => {
   const codeMap: Record<string, string> = {
     'Access Bank': '044',
@@ -89,6 +129,7 @@ const DEFAULT_OTHER_BANKS: BankDirectoryItem[] = NIGERIAN_BANKS.filter(
     'United Bank for Africa (UBA)': '033',
     'Kuda Microfinance Bank': '090267',
     'Moniepoint Microfinance Bank': '090405',
+    Opay: '100004',
     'MoMo Payment Service Bank': '120003',
     PalmPay: '100033',
     'Fidelity Bank': '070',
@@ -104,14 +145,16 @@ const DEFAULT_OTHER_BANKS: BankDirectoryItem[] = NIGERIAN_BANKS.filter(
 });
 
 const POPULAR_BANKS: { label: string; code: string }[] = [
+  { label: 'Opay', code: '100004' },
+  { label: 'PALMPAY', code: '100033' },
+  { label: 'Moniepoint Microfinance Bank', code: '090405' },
+  { label: 'Kuda', code: '090267' },
+  { label: 'MoMo Payment Service Bank', code: '120003' },
   { label: 'Access Bank', code: '044' },
   { label: 'Guaranty Trust Bank', code: '058' },
   { label: 'Zenith bank PLC', code: '057' },
   { label: 'First Bank PLC', code: '011' },
   { label: 'United Bank for Africa', code: '033' },
-  { label: 'Moniepoint Microfinance Bank', code: '090405' },
-  { label: 'Kuda', code: '090267' },
-  { label: 'PALMPAY', code: '100033' },
 ];
 
 function getShortBankLabel(bankName: string): string {
@@ -136,7 +179,7 @@ const BankEmblem: React.FC<{ bankName: string; size?: number }> = ({
 }) => {
   const lower = bankName.toLowerCase();
 
-  if (lower.includes('e&m pay')) {
+  if (lower.includes('e&m pay') || lower.includes('fastdl')) {
     return <OPayLogo size={size} />;
   }
 
@@ -259,6 +302,8 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
   mode = 'bank',
   balance,
   profile,
+  frozen = false,
+  liveAppSettings = null,
   beneficiaries,
   transactions,
   onBack,
@@ -269,14 +314,16 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
   onOpenBills,
   onTransfer,
   onEmPayTransfer,
+  onRefreshStatus,
   onCompleteReceipt,
 }) => {
-  const isEmPayMode = mode === 'opay';
+  const [transferMode, setTransferMode] = useState<'opay' | 'bank'>(mode);
+  const isEmPayMode = transferMode === 'opay';
 
   const [step, setStep] = useState<'recipient' | 'amount' | 'success'>('recipient');
   const [accountNumber, setAccountNumber] = useState('');
   const [selectedBank, setSelectedBank] = useState(
-    isEmPayMode ? 'E&M Pay Digital Services' : ''
+    mode === 'opay' ? 'E&M Pay Digital Services' : ''
   );
   const [selectedBankCode, setSelectedBankCode] = useState('');
   const [recipientName, setRecipientName] = useState('');
@@ -290,8 +337,37 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
   const [nicknameDraft, setNicknameDraft] = useState('');
   const [savedNickname, setSavedNickname] = useState('');
   const [pin, setPin] = useState('');
+  const canUseBiometricTransfer =
+    profile.biometricsEnabled !== false &&
+    profile.preferences?.biometricTransferEnabled !== false;
+  const [paymentAuthChoice, setPaymentAuthChoice] = useState<'fingerprint' | 'pin'>(() =>
+    profile.biometricsEnabled !== false &&
+    profile.preferences?.biometricTransferEnabled !== false
+      ? 'fingerprint'
+      : 'pin'
+  );
+  const [clipboardDetectedAcct, setClipboardDetectedAcct] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [refreshingStatus, setRefreshingStatus] = useState(false);
+  const [uncertainError, setUncertainError] = useState(false);
+  const [transferDiagnostics, setTransferDiagnostics] = useState<{
+    providerHttpStatus?: number | null;
+    providerMessage?: string;
+    errorCode?: string;
+    diagnosticHint?: string;
+    outboundIp?: string | null;
+    fundingSource?: BankTransferDiagnosticFundingSource | null;
+  } | null>(null);
+  const [customerFee, setCustomerFee] = useState(0);
+  const [stepUpState, setStepUpState] = useState<{
+    challengeId: string;
+    maskedEmail: string;
+    reason: string;
+    otpCode?: string;
+  } | null>(null);
+  const [stepUpOtp, setStepUpOtp] = useState('');
+  const idempotencyKeyRef = useRef<string>('');
 
   const [banksDirectory, setBanksDirectory] = useState<BankDirectoryItem[]>(DEFAULT_OTHER_BANKS);
   const [bankLookupStatus, setBankLookupStatus] = useState<
@@ -331,6 +407,58 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
   const [activeListTab, setActiveListTab] = useState<'recents' | 'connections'>('recents');
   const [showListSearch, setShowListSearch] = useState(false);
   const [listSearchQuery, setListSearchQuery] = useState('');
+
+  useEffect(() => {
+    setTransferMode(mode);
+  }, [mode]);
+
+  useEffect(() => {
+    if (!canUseBiometricTransfer) {
+      setPaymentAuthChoice('pin');
+    }
+  }, [canUseBiometricTransfer]);
+
+  const checkClipboardForAccount = async () => {
+    if (profile.preferences?.clipboardAccessEnabled === false) {
+      setClipboardDetectedAcct(null);
+      return;
+    }
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
+        const text = await navigator.clipboard.readText();
+        const match = text.match(/\b(\d{10})\b/);
+        if (match && match[1] && match[1] !== accountNumber) {
+          setClipboardDetectedAcct(match[1]);
+        }
+      }
+    } catch {
+      // Clipboard read requires user gesture or permission in some browsers
+    }
+  };
+
+  const switchTransferMode = (nextMode: 'opay' | 'bank') => {
+    if (nextMode === transferMode) return;
+    setTransferMode(nextMode);
+    setStep('recipient');
+    setAccountNumber('');
+    setSelectedBank(nextMode === 'opay' ? 'E&M Pay Digital Services' : '');
+    setSelectedBankCode('');
+    setRecipientName('');
+    setAmount('');
+    setFormError('');
+    setReviewStage('none');
+    setBankLookupStatus('idle');
+    setBankLookupError('');
+    setBankVerifiedAccount(null);
+    setEmLookupStatus('idle');
+    setEmLookupError('');
+    setEmVerifiedAccount(null);
+    setShowAccountDropdown(false);
+    setMultiBankMatches([]);
+    setMultiMatchStatus('idle');
+    lastMultiScanDigitsRef.current = '';
+    lastVerifiedFromDropdownRef.current = null;
+  };
 
   useEffect(() => {
     if (isEmPayMode) return;
@@ -374,9 +502,11 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
       } else if (res.data.missingApiKey) {
         setMultiMatchStatus('missing_key');
         setMultiBankMatches([]);
+        setShowAccountDropdown(false);
       } else {
         setMultiMatchStatus('error');
         setMultiBankMatches([]);
+        setShowAccountDropdown(false);
       }
     });
 
@@ -509,7 +639,9 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
     const seen = new Set<string>();
     const list: { name: string; accountNumber: string; bankName: string }[] = [];
     for (const tx of transactions) {
-      const isEmTx = tx.bankName === 'E&M Pay Digital Services';
+      const isEmTx =
+        tx.bankName === 'FastDL Bank Digital Services' ||
+        tx.bankName === 'E&M Pay Digital Services';
       if (
         tx.category === 'transfer' &&
         tx.type === 'debit' &&
@@ -581,6 +713,8 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
         ? '090405'
         : lower.includes('palmpay')
         ? '100033'
+        : lower.includes('opay')
+        ? '100004'
         : lower.includes('momo')
         ? '120003'
         : lower.includes('wema')
@@ -714,15 +848,36 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
     [isEmPayMode]
   );
 
-  const isStep1Ready = isEmPayMode
+  const transferChannelPaused =
+    frozen ||
+    (isEmPayMode
+      ? liveAppSettings?.emPayTransfersEnabled === false
+      : liveAppSettings?.bankTransfersEnabled === false);
+
+  const isStep1Ready = !transferChannelPaused && (isEmPayMode
     ? emLookupStatus === 'found' && Boolean(emVerifiedAccount)
     : accountNumber.length === 10 &&
       Boolean(selectedBank) &&
-      bankLookupStatus !== 'checking';
+      bankLookupStatus !== 'checking' &&
+      bankLookupStatus !== 'not_found' &&
+      (bankLookupStatus === 'found' || Boolean(recipientName.trim() || matchedKnownName)));
 
   const handleGoToAmountStep = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
+
+    if (frozen) {
+      setFormError('Your account is currently frozen by an administrator. Contact support@fastdlexpress.com.');
+      return;
+    }
+    if (isEmPayMode && liveAppSettings?.emPayTransfersEnabled === false) {
+      setFormError('E&M Pay wallet transfers are temporarily paused by Admin maintenance.');
+      return;
+    }
+    if (!isEmPayMode && liveAppSettings?.bankTransfersEnabled === false) {
+      setFormError('Other bank payouts are temporarily paused by Admin maintenance.');
+      return;
+    }
 
     if (isEmPayMode) {
       if (emLookupStatus !== 'found' || !emVerifiedAccount) {
@@ -750,10 +905,22 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
       setFormError('Verifying bank account details, please wait...');
       return;
     }
+    if (bankLookupStatus === 'not_found') {
+      setFormError(
+        bankLookupError ||
+          'Account number could not be verified at the selected bank. Check the digits and bank selection.'
+      );
+      return;
+    }
     if (bankLookupStatus === 'found' && bankVerifiedAccount) {
       setRecipientName(bankVerifiedAccount.accountName);
     } else if (!recipientName.trim() && matchedKnownName) {
       setRecipientName(matchedKnownName);
+    } else if (!recipientName.trim()) {
+      setFormError(
+        bankLookupError || 'Verify or enter the recipient account holder name before continuing.'
+      );
+      return;
     }
     setStep('amount');
   };
@@ -811,9 +978,25 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
     });
   };
 
+  useEffect(() => {
+    if (reviewStage !== 'payment' || isEmPayMode || !Number.isFinite(parsedAmount) || parsedAmount < 100) {
+      setCustomerFee(0);
+      return;
+    }
+    let cancelled = false;
+    void fetchBankTransferFeeApi(parsedAmount).then((res) => {
+      if (cancelled || !res.ok) return;
+      setCustomerFee(Number(res.data.customerFee ?? 0));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [reviewStage, isEmPayMode, parsedAmount]);
+
   const handleOpenReminder = (e?: React.FormEvent) => {
     e?.preventDefault();
     setFormError('');
+    setTransferDiagnostics(null);
     if (!recipientName.trim()) {
       setFormError('Please enter the recipient account name.');
       return;
@@ -837,9 +1020,12 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
     setReviewStage('reminder');
   };
 
-  const handleConfirmTransfer = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleConfirmTransfer = async (e?: React.FormEvent, pinOverride?: string) => {
+    e?.preventDefault();
+    if (submitting) return;
     setFormError('');
+    setUncertainError(false);
+    setTransferDiagnostics(null);
     const num = Number(amount);
     if (!recipientName.trim()) {
       setFormError('Please enter the recipient account name.');
@@ -853,14 +1039,81 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
       );
       return;
     }
-    if (pin.length !== 4) {
-      setFormError('Enter your 4-digit E&M Pay transaction PIN.');
+    const effectivePin = (pinOverride ?? pin).trim();
+    const isBiometricAuth = effectivePin === 'BIOMETRIC_VERIFIED' && canUseBiometricTransfer;
+    if (!isBiometricAuth && effectivePin.length !== 4) {
+      setFormError('Enter your 4-digit FastDL Bank transaction PIN.');
       return;
+    }
+    if (stepUpState && stepUpOtp.trim().length !== 6) {
+      setFormError('Enter the 6-digit security verification code sent to your email.');
+      return;
+    }
+
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = generateIdempotencyKey(isEmPayMode ? 'wallet_trf' : 'bank_trf');
     }
 
     const combinedNote = [selectedCategory ? `[${selectedCategory}]` : '', note.trim()]
       .filter(Boolean)
       .join(' ');
+
+    const applyTransferResponse = (res: TransferActionResult) => {
+      if (res.requiresStepUp && res.challengeId) {
+        setStepUpState({
+          challengeId: res.challengeId,
+          maskedEmail: res.maskedEmail || profile.email,
+          reason: res.reason || 'Additional security verification required',
+          otpCode: res.otpCode,
+        });
+        setStepUpOtp('');
+        setFormError(res.error || 'Enter the 6-digit security verification code to proceed.');
+        if (res.otpCode) {
+          void dispatchPhoneNotification({
+            title: 'Transfer Security Code 🔐',
+            body: `Your 6-digit verification code is ${res.otpCode}. Enter it to complete your transfer.`,
+            tag: `stepup_${res.challengeId}`,
+          });
+        }
+        return;
+      }
+      if (res.error) {
+        setFormError(res.error);
+        if (
+          res.diagnosticHint ||
+          res.providerMessage ||
+          res.errorCode ||
+          res.providerHttpStatus
+        ) {
+          setTransferDiagnostics({
+            providerHttpStatus: res.providerHttpStatus,
+            providerMessage: res.providerMessage,
+            errorCode: res.errorCode,
+            diagnosticHint: res.diagnosticHint,
+            outboundIp: res.outboundIp,
+            fundingSource: res.fundingSource,
+          });
+        }
+        if (res.uncertain || res.requiresVerification) {
+          setUncertainError(true);
+        } else {
+          // Safe clean rejection before provider acceptance: issue fresh key for next attempt
+          idempotencyKeyRef.current = generateIdempotencyKey(
+            isEmPayMode ? 'wallet_trf' : 'bank_trf'
+          );
+        }
+        return;
+      }
+      if (res.transaction) {
+        setReviewStage('none');
+        setStepUpState(null);
+        setStepUpOtp('');
+        setCompletedTx(res.transaction);
+        setNicknameDraft(res.transaction.counterparty);
+        setSavedNickname('');
+        setStep('success');
+      }
+    };
 
     if (isEmPayMode && onEmPayTransfer) {
       setSubmitting(true);
@@ -869,19 +1122,13 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
           recipientIdentifier: emVerifiedAccount?.accountNumber ?? accountNumber,
           amount: num,
           note: combinedNote || undefined,
-          pin,
+          pin: effectivePin,
+          idempotencyKey: idempotencyKeyRef.current,
+          ...(stepUpState
+            ? { stepUpChallengeId: stepUpState.challengeId, stepUpOtpCode: stepUpOtp.trim() }
+            : {}),
         });
-        if (res.error) {
-          setFormError(res.error);
-          return;
-        }
-        if (res.transaction) {
-          setReviewStage('none');
-          setCompletedTx(res.transaction);
-          setNicknameDraft(res.transaction.counterparty);
-          setSavedNickname('');
-          setStep('success');
-        }
+        applyTransferResponse(res);
       } finally {
         setSubmitting(false);
       }
@@ -897,27 +1144,31 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
         bankCode: selectedBankCode || undefined,
         amount: num,
         note: combinedNote || undefined,
-        pin,
+        pin: effectivePin,
+        idempotencyKey: idempotencyKeyRef.current,
+        ...(stepUpState
+          ? { stepUpChallengeId: stepUpState.challengeId, stepUpOtpCode: stepUpOtp.trim() }
+          : {}),
       });
-      if (res.error) {
-        setFormError(res.error);
-        return;
-      }
-      if (res.transaction) {
-        setReviewStage('none');
-        setCompletedTx(res.transaction);
-        setNicknameDraft(res.transaction.counterparty);
-        setSavedNickname('');
-        setStep('success');
-      }
+      applyTransferResponse(res);
     } finally {
       setSubmitting(false);
     }
   };
 
-  // STEP 5: Exact Transfer Successful Screen (Screenshot 1) in warm brown palette
+  // STEP 5: Transfer Status & Confirmation Screen
   if (step === 'success' && completedTx) {
-    const isPendingTx = completedTx.status === 'Pending';
+    const liveCompletedTx =
+      transactions.find((t) => t.reference === completedTx.reference) ?? completedTx;
+    const isInitiatedTx = liveCompletedTx.status === 'Initiated';
+    const isPendingTx =
+      liveCompletedTx.status === 'Initiated' ||
+      liveCompletedTx.status === 'Processing' ||
+      liveCompletedTx.status === 'Pending' ||
+      liveCompletedTx.status === 'To be paid';
+    const isFailedTx = liveCompletedTx.status === 'Failed';
+    const isReversedTx = liveCompletedTx.status === 'Reversed';
+
     return (
       <div className="fixed inset-0 z-40 bg-[#FAF7F2] flex flex-col overflow-y-auto select-none">
         <div className="max-w-lg mx-auto w-full px-4 pt-4 pb-10 space-y-4">
@@ -936,20 +1187,36 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
           <div className="flex flex-col items-center text-center pt-1 pb-2">
             <div
               className={`w-14 h-14 rounded-full flex items-center justify-center shadow-sm ${
-                isPendingTx ? 'bg-amber-600 text-white' : 'bg-[#BA7E44] text-white'
+                isPendingTx
+                  ? 'bg-amber-600 text-white'
+                  : isReversedTx
+                  ? 'bg-[#6D28D9] text-white'
+                  : isFailedTx
+                  ? 'bg-red-600 text-white'
+                  : 'bg-[#BA7E44] text-white'
               }`}
             >
               {isPendingTx ? (
                 <Clock className="w-7 h-7 stroke-[2.4]" />
+              ) : isFailedTx || isReversedTx ? (
+                <AlertCircle className="w-7 h-7 stroke-[2.4]" />
               ) : (
                 <Check className="w-7 h-7 stroke-[3]" />
               )}
             </div>
             <h1 className="mt-3 text-[18px] font-medium text-[#1A1D23]">
-              {isPendingTx ? 'Transfer processing' : 'Transfer successful'}
+              {isInitiatedTx
+                ? 'Transfer Initiated'
+                : isPendingTx
+                ? 'Transfer Processing'
+                : isReversedTx
+                ? 'Transfer Reversed'
+                : isFailedTx
+                ? 'Transfer Failed'
+                : 'Transfer Successful'}
             </h1>
             <div className="mt-1.5 text-[30px] font-extrabold font-mono-tabular text-[#1A1D23] tracking-tight">
-              {formatNaira(completedTx.amount)}
+              {formatNaira(liveCompletedTx.amount)}
             </div>
             {savedNickname && (
               <div className="mt-1 text-xs font-semibold text-[#9C6230]">
@@ -958,13 +1225,51 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
             )}
           </div>
 
-          {/* Bank Credit Expectation Banner */}
-          <div className="bg-white rounded-2xl px-4 py-3.5 text-center text-[12.5px] text-gray-600 leading-relaxed shadow-[0_1px_3px_rgba(15,23,42,0.04)] border border-[#F0E5D8]">
+          {/* Honest Provider Status Banner */}
+          <div
+            className={`rounded-2xl px-4 py-3.5 text-center text-[12.5px] leading-relaxed shadow-[0_1px_3px_rgba(15,23,42,0.04)] border ${
+              isPendingTx
+                ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
+                : isReversedTx
+                ? 'bg-[#F5F3FF] border-[#DDD6FE] text-[#5B21B6]'
+                : isFailedTx
+                ? 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+                : 'bg-white border-[#F0E5D8] text-gray-600'
+            }`}
+          >
             {isEmPayMode
-              ? 'The recipient E&M Pay wallet has been credited immediately.'
+              ? 'The recipient FastDL Bank wallet has been credited immediately.'
+              : isInitiatedTx
+              ? 'Your transfer request was initiated, but provider confirmation was interrupted. Do not assume it succeeded—tap Check Live Status below before retrying.'
               : isPendingTx
-              ? 'Your transfer has been submitted to Flutterwave and is expected to credit within 5 minutes.'
-              : 'The recipient account is expected to be credited within 5 minutes, subject to notification by the bank.'}
+              ? 'Accepted by Flutterwave and currently processing. Recipient bank settlement is NOT confirmed yet—tap Check Live Status below to verify final settlement.'
+              : isReversedTx
+              ? 'This transfer was reversed at Flutterwave and your wallet funds have been refunded.'
+              : isFailedTx
+              ? liveCompletedTx.note || 'This transfer failed at Flutterwave and was not sent to the recipient bank.'
+              : 'Transfer confirmed as Successful by Flutterwave.'}
+
+            {!isEmPayMode && isPendingTx && onRefreshStatus && (
+              <div className="mt-3 flex justify-center">
+                <button
+                  type="button"
+                  disabled={refreshingStatus}
+                  onClick={async () => {
+                    setRefreshingStatus(true);
+                    try {
+                      const updated = await onRefreshStatus(liveCompletedTx);
+                      if (updated) setCompletedTx(updated);
+                    } finally {
+                      setRefreshingStatus(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold disabled:opacity-60 transition-colors"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${refreshingStatus ? 'animate-spin' : ''}`} />
+                  <span>{refreshingStatus ? 'Checking Status...' : 'Check Live Status'}</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Edit Nickname inline drawer if open */}
@@ -994,7 +1299,7 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
           <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
-              onClick={() => onCompleteReceipt(completedTx)}
+              onClick={() => onCompleteReceipt(liveCompletedTx)}
               className="bg-white hover:bg-[#F5EBDD]/40 rounded-2xl p-3.5 flex items-center gap-3 shadow-[0_1px_3px_rgba(15,23,42,0.04)] border border-[#F0E5D8] text-left transition-colors"
             >
               <span className="w-9 h-9 rounded-xl bg-[#F5EBDD] text-[#BA7E44] flex items-center justify-center shrink-0">
@@ -1027,7 +1332,7 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
 
             <button
               type="button"
-              onClick={() => onCompleteReceipt(completedTx)}
+              onClick={() => onCompleteReceipt(liveCompletedTx)}
               className="bg-white hover:bg-[#F5EBDD]/40 rounded-2xl p-3.5 flex items-center gap-3 shadow-[0_1px_3px_rgba(15,23,42,0.04)] border border-[#F0E5D8] text-left transition-colors"
             >
               <span className="w-9 h-9 rounded-xl bg-[#F5EBDD] text-[#BA7E44] flex items-center justify-center shrink-0">
@@ -1063,7 +1368,7 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
             <ChevronLeft className="w-6 h-6 stroke-[2]" />
           </button>
           <h1 className="text-[17px] font-semibold text-[#1A1D23] truncate">
-            {isEmPayMode ? 'Transfer to E&M Pay Account' : 'Transfer to Bank Account'}
+            {isEmPayMode ? 'Transfer to E&M Pay Account' : 'Transfer to Other App / Bank'}
           </h1>
         </div>
 
@@ -1079,14 +1384,84 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
       {/* Main Scrollable Viewport */}
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
         <div className="max-w-5xl mx-auto px-3.5 sm:px-6 py-3.5 pb-10">
+          {(frozen ||
+            (isEmPayMode && liveAppSettings?.emPayTransfersEnabled === false) ||
+            (!isEmPayMode && liveAppSettings?.bankTransfersEnabled === false)) && (
+            <div className="mb-3.5 p-3.5 rounded-2xl bg-[#FFF1F2] border border-[#FECDD3] text-xs font-semibold text-[#991B1B] flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-[#E11D48] mt-0.5" />
+              <span>
+                {frozen
+                  ? 'Your account is currently frozen by an administrator. Outbound transfers are blocked. Contact support@fastdlexpress.com.'
+                  : isEmPayMode
+                  ? 'E&M Pay wallet-to-wallet transfers are temporarily paused by Admin maintenance.'
+                  : 'Other bank NIP payouts are temporarily paused by Admin maintenance.'}
+              </span>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 lg:gap-5 items-start">
             {/* Left / Primary Flow Column */}
             <div className="lg:col-span-7 space-y-3.5">
               {step === 'recipient' ? (
                 <>
-                  {/* Recipient Account Input Card */}
-                  <section className="bg-white rounded-2xl p-4 sm:p-5 shadow-[0_1px_4px_rgba(15,23,42,0.04)]">
-                    <h2 className="text-[16px] font-bold text-[#1A1D23]">Recipient Account</h2>
+                  {/* Mode Switch: To E&M Pay vs To Other App / Bank */}
+                  <div className="bg-white rounded-2xl p-1.5 shadow-[0_1px_4px_rgba(15,23,42,0.04)] grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => switchTransferMode('opay')}
+                      className={`h-10 rounded-xl text-[13px] font-semibold transition-all ${
+                        isEmPayMode
+                          ? 'bg-[#BA7E44] text-white shadow-xs'
+                          : 'text-gray-600 hover:bg-[#FAF7F2]'
+                      }`}
+                    >
+                      To E&amp;M Pay
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => switchTransferMode('bank')}
+                      className={`h-10 rounded-xl text-[13px] font-semibold transition-all ${
+                        !isEmPayMode
+                          ? 'bg-[#BA7E44] text-white shadow-xs'
+                          : 'text-gray-600 hover:bg-[#FAF7F2]'
+                      }`}
+                    >
+                      To Other App / Bank
+                    </button>
+                  </div>
+
+                  {!isEmPayMode ? (
+                    <div className="mt-4 bg-white rounded-3xl p-6 sm:p-10 shadow-[0_4px_24px_rgba(15,23,42,0.06)] border border-gray-100 text-center space-y-6">
+                      <div className="w-20 h-20 rounded-3xl bg-[#F5EBDD] text-[#BA7E44] flex items-center justify-center mx-auto shadow-inner">
+                        <Landmark className="w-10 h-10 stroke-[1.8]" />
+                      </div>
+
+                      <div className="space-y-3">
+                        <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-amber-50 text-amber-800 text-xs font-semibold">
+                          <Sparkles className="w-3.5 h-3.5" />
+                          Coming Soon in Future Update
+                        </div>
+                        <h2 className="text-[20px] sm:text-[22px] font-bold text-[#1A1D23] tracking-tight">
+                          Bank Transfers Coming Soon
+                        </h2>
+                        <p className="text-[14px] text-gray-600 leading-relaxed max-w-md mx-auto">
+                          We are working hard to bring you secure, seamless transfers to other Nigerian banks. This feature is currently under development and will be available in a future update. Thank you for your patience and for choosing FASTDL Bank.
+                        </p>
+                      </div>
+
+                      <div className="pt-2">
+                        <button
+                          type="button"
+                          onClick={onBack}
+                          className="w-full max-w-xs h-12 rounded-full bg-[#BA7E44] hover:bg-[#9C6230] text-white text-[15px] font-semibold shadow-[0_4px_14px_rgba(186,126,68,0.25)] transition-all"
+                        >
+                          Okay, Understood
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <section className="bg-white rounded-2xl p-4 sm:p-5 shadow-[0_1px_4px_rgba(15,23,42,0.04)]">
+                      <h2 className="text-[16px] font-bold text-[#1A1D23]">Recipient Account</h2>
 
                     <form onSubmit={handleGoToAmountStep} className="mt-4 space-y-1">
                       {/* 10 Digits Account Number Row */}
@@ -1107,6 +1482,7 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
                             }
                           }}
                           onFocus={() => {
+                            void checkClipboardForAccount();
                             if (
                               !isEmPayMode &&
                               accountNumber.length === 10 &&
@@ -1142,8 +1518,30 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
                         )}
                       </div>
 
-                      {/* OPay-Style Registered Bank Accounts Dropdown */}
-                      {!isEmPayMode && accountNumber.length === 10 && showAccountDropdown && (
+                      {profile.preferences?.clipboardAccessEnabled !== false &&
+                        clipboardDetectedAcct &&
+                        clipboardDetectedAcct !== accountNumber && (
+                          <div className="pt-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAccountNumber(clipboardDetectedAcct);
+                                setClipboardDetectedAcct(null);
+                                setFormError('');
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#F5EBDD] hover:bg-[#EBDDC9] text-[#9C6230] text-[11.5px] font-semibold transition-colors"
+                            >
+                              <Sparkles className="w-3.5 h-3.5" />
+                              Paste copied account: <span className="font-mono-tabular">{clipboardDetectedAcct}</span>
+                            </button>
+                          </div>
+                        )}
+
+                      {/* OPay-Style Registered Bank Accounts Dropdown (only shown while searching or when matches exist so Select Bank is never blocked) */}
+                      {!isEmPayMode &&
+                        accountNumber.length === 10 &&
+                        showAccountDropdown &&
+                        (multiMatchStatus === 'searching' || combinedAccountMatches.length > 0) && (
                         <div className="mt-2 rounded-2xl border border-[#BA7E44]/25 bg-white shadow-[0_10px_28px_rgba(15,23,42,0.09)] overflow-hidden">
                           <div className="px-3.5 py-2.5 bg-[#FAF7F2] border-b border-gray-100 flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0">
@@ -1274,7 +1672,7 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
                               </span>
                             ) : (
                               <span className="text-[15px] text-[#9CA3AF] group-hover:text-gray-600 transition-colors">
-                                Select Bank
+                                Select Bank or App (OPay, PalmPay, Moniepoint...)
                               </span>
                             )}
                             <ChevronRight className="w-4 h-4 text-gray-400 shrink-0" />
@@ -1423,6 +1821,7 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
                       </div>
                     </form>
                   </section>
+                  )}
 
                   {/* Bank Transfer Success Rate Monitor Bar */}
                   <button
@@ -1868,9 +2267,9 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
               {!bankSearch.trim() && (
                 <div>
                   <div className="text-xs font-semibold text-gray-500 mb-2.5">
-                    Frequently Used Banks
+                    Frequently Used Apps &amp; Banks
                   </div>
-                  <div className="grid grid-cols-4 gap-2.5">
+                  <div className="grid grid-cols-4 sm:grid-cols-5 gap-2.5">
                     {POPULAR_BANKS.map((bank) => {
                       const active =
                         selectedBankCode === bank.code ||
@@ -2072,6 +2471,12 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
                 onClick={() => {
                   setPin('');
                   setFormError('');
+                  setUncertainError(false);
+                  setStepUpState(null);
+                  setStepUpOtp('');
+                  idempotencyKeyRef.current = generateIdempotencyKey(
+                    isEmPayMode ? 'wallet_trf' : 'bank_trf'
+                  );
                   setReviewStage('payment');
                 }}
                 className="h-12 rounded-full bg-[#BA7E44] hover:bg-[#9C6230] text-white text-[14.5px] font-semibold transition-colors"
@@ -2093,7 +2498,7 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
         >
           <form
             onSubmit={handleConfirmTransfer}
-            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl"
+            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <button
@@ -2147,7 +2552,9 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
               </div>
               <div className="flex items-center justify-between gap-3">
                 <span className="text-gray-500">Fee</span>
-                <span className="font-semibold font-mono-tabular text-[#1A1D23]">₦0.00</span>
+                <span className="font-semibold font-mono-tabular text-[#1A1D23]">
+                  {formatNaira(customerFee)}
+                </span>
               </div>
             </div>
 
@@ -2175,53 +2582,233 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
                 </div>
 
                 <div className="border-t border-dashed border-gray-200 pt-2 flex items-center justify-between text-[12px] text-gray-500">
-                  <span>E&amp;M Wallet</span>
+                  <span>FastDL Bank Wallet</span>
                   <span className="font-mono-tabular font-semibold text-[#1A1D23]">
-                    -{formatNaira(parsedAmount)}
+                    -{formatNaira(parsedAmount + customerFee)}
                   </span>
                 </div>
               </div>
             </div>
 
-            {/* 4-Digit Payment PIN */}
-            <div>
-              <label className="flex items-center gap-1.5 text-xs font-medium text-gray-600 mb-1.5">
-                <Lock className="w-3.5 h-3.5 text-[#BA7E44]" />
-                Enter 4-Digit Payment PIN
-              </label>
-              <input
-                type="password"
-                inputMode="numeric"
-                maxLength={4}
-                autoFocus
-                value={pin}
-                onChange={(e) => {
-                  setPin(e.target.value.replace(/\D/g, '').slice(0, 4));
-                  setFormError('');
-                }}
-                placeholder="••••"
-                className="w-full h-12 px-4 rounded-xl bg-[#F4F6F8] text-center text-lg font-bold tracking-[0.5em] font-mono-tabular text-[#1A1D23] outline-none focus:ring-2 focus:ring-[#BA7E44]"
-              />
+            {/* User Choice: Fingerprint (no 4-digit PIN) OR 4-Digit PIN */}
+            <div className="space-y-3">
+              {canUseBiometricTransfer && (
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F4F6F8]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentAuthChoice('fingerprint');
+                      setFormError('');
+                    }}
+                    className={`h-9 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                      paymentAuthChoice === 'fingerprint'
+                        ? 'bg-white text-[#BA7E44] shadow-xs'
+                        : 'text-gray-500 hover:text-[#1A1D23]'
+                    }`}
+                  >
+                    <Fingerprint className="w-3.5 h-3.5" />
+                    Fingerprint (No PIN)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentAuthChoice('pin');
+                      if (pin === 'BIOMETRIC_VERIFIED') setPin('');
+                      setFormError('');
+                    }}
+                    className={`h-9 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                      paymentAuthChoice === 'pin'
+                        ? 'bg-white text-[#1A1D23] shadow-xs'
+                        : 'text-gray-500 hover:text-[#1A1D23]'
+                    }`}
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    4-Digit PIN
+                  </button>
+                </div>
+              )}
+
+              {canUseBiometricTransfer && paymentAuthChoice === 'fingerprint' ? (
+                <button
+                  type="button"
+                  disabled={submitting || (stepUpState !== null && stepUpOtp.trim().length !== 6)}
+                  onClick={async () => {
+                    setFormError('');
+                    try {
+                      const bioRes = await verifyPhoneFingerprint({
+                        normalizedPhone: profile.normalizedPhone,
+                        storedCredentialId: profile.preferences?.biometricCredentialId,
+                        hardwareMode: profile.preferences?.biometricHardwareMode,
+                      });
+                      if (!bioRes.ok) {
+                        setFormError(
+                          bioRes.error ||
+                            'Phone fingerprint verification was cancelled or failed. Try again or switch to 4-Digit PIN.'
+                        );
+                        return;
+                      }
+                      setPin('BIOMETRIC_VERIFIED');
+                      await handleConfirmTransfer(undefined, 'BIOMETRIC_VERIFIED');
+                    } catch {
+                      setFormError(
+                        'Phone fingerprint verification could not complete. Try again or switch to 4-Digit PIN.'
+                      );
+                    }
+                  }}
+                  className="w-full h-12 rounded-2xl bg-[#BA7E44] hover:bg-[#9C6230] disabled:opacity-60 text-white text-sm font-bold transition-colors flex items-center justify-center gap-2 shadow-sm"
+                >
+                  {submitting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Processing Transfer...
+                    </>
+                  ) : (
+                    <>
+                      <Fingerprint className="w-4 h-4" />
+                      Authorize &amp; Pay with Fingerprint
+                    </>
+                  )}
+                </button>
+              ) : (
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-gray-600 mb-1.5">
+                    <Lock className="w-3.5 h-3.5 text-[#BA7E44]" />
+                    Enter 4-Digit Payment PIN
+                  </label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={pin === 'BIOMETRIC_VERIFIED' ? '' : pin}
+                    onChange={(e) => {
+                      setPin(e.target.value.replace(/\D/g, '').slice(0, 4));
+                      setFormError('');
+                    }}
+                    placeholder="••••"
+                    className="w-full h-12 px-4 rounded-xl bg-[#F4F6F8] text-center text-lg font-bold tracking-[0.5em] font-mono-tabular text-[#1A1D23] outline-none focus:ring-2 focus:ring-[#BA7E44]"
+                  />
+                </div>
+              )}
             </div>
 
-            {formError && (
-              <p className="text-xs font-medium text-red-500 text-center">{formError}</p>
+            {/* Step-Up 6-Digit Verification when triggered */}
+            {stepUpState && (
+              <div className="rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] p-3.5 space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#92400E]">
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  <span>Security Check Required ({stepUpState.reason})</span>
+                </div>
+                <p className="text-[11.5px] text-[#78350F]">
+                  Enter the 6-digit verification code for <strong>{stepUpState.maskedEmail}</strong>.
+                </p>
+                {stepUpState.otpCode && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl bg-white border border-[#FDE68A] px-3 py-2">
+                    <div className="text-xs font-semibold text-[#78350F]">
+                      6-Digit Code:{' '}
+                      <span className="font-mono-tabular font-bold tracking-widest text-[#1A1D23]">
+                        {stepUpState.otpCode}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStepUpOtp(stepUpState.otpCode || '');
+                        setFormError('');
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-[#BA7E44] text-white text-[11px] font-bold hover:bg-[#9C6230] transition-colors"
+                    >
+                      Tap to fill
+                    </button>
+                  </div>
+                )}
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={stepUpOtp}
+                  onChange={(e) => {
+                    setStepUpOtp(e.target.value.replace(/\D/g, '').slice(0, 6));
+                    setFormError('');
+                  }}
+                  placeholder="6-digit security code"
+                  className="w-full h-11 px-4 rounded-xl bg-white border border-[#FDE68A] text-center text-base font-bold tracking-[0.35em] font-mono-tabular text-[#1A1D23] outline-none focus:ring-2 focus:ring-[#BA7E44]"
+                />
+              </div>
             )}
 
-            <button
-              type="submit"
-              disabled={submitting || pin.length !== 4}
-              className="w-full h-12 rounded-full bg-[#BA7E44] hover:bg-[#9C6230] disabled:bg-[#EBDDC9] disabled:text-gray-500 active:scale-[0.98] text-white text-[15px] font-semibold flex items-center justify-center gap-2 transition-all"
-            >
-              {submitting ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Processing Transfer...
-                </>
-              ) : (
-                'Pay'
-              )}
-            </button>
+            {formError && (
+              <div className="space-y-2">
+                <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2.5 text-xs font-medium text-red-700 break-words leading-relaxed space-y-1.5">
+                  <div>{formError}</div>
+                  {transferDiagnostics && (
+                    <div className="pt-1.5 border-t border-red-200/80 text-[11px] text-red-800 space-y-0.5">
+                      {transferDiagnostics.providerHttpStatus !== undefined &&
+                        transferDiagnostics.providerHttpStatus !== null && (
+                          <div>Provider HTTP: {transferDiagnostics.providerHttpStatus}</div>
+                        )}
+                      {transferDiagnostics.errorCode && (
+                        <div>Error Code: {transferDiagnostics.errorCode}</div>
+                      )}
+                      {transferDiagnostics.providerMessage && (
+                        <div>Provider Response: {transferDiagnostics.providerMessage}</div>
+                      )}
+                      {transferDiagnostics.fundingSource && (
+                        <div>
+                          Flutterwave NGN Available:{' '}
+                          {transferDiagnostics.fundingSource.availableBalance !== null &&
+                          transferDiagnostics.fundingSource.availableBalance !== undefined
+                            ? formatNaira(transferDiagnostics.fundingSource.availableBalance)
+                            : 'Unknown'}{' '}
+                          / Ledger:{' '}
+                          {transferDiagnostics.fundingSource.ledgerBalance !== null &&
+                          transferDiagnostics.fundingSource.ledgerBalance !== undefined
+                            ? formatNaira(transferDiagnostics.fundingSource.ledgerBalance)
+                            : 'Unknown'}
+                        </div>
+                      )}
+                      {transferDiagnostics.diagnosticHint && (
+                        <div className="font-semibold">{transferDiagnostics.diagnosticHint}</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+                {uncertainError && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReviewStage('none');
+                      onOpenHistory();
+                    }}
+                    className="w-full h-10 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] text-xs font-semibold text-[#B45309] hover:bg-[#FEF3C7] transition-colors"
+                  >
+                    Check Transaction History Before Retrying
+                  </button>
+                )}
+              </div>
+            )}
+
+            {(!canUseBiometricTransfer || paymentAuthChoice === 'pin' || stepUpState !== null) && (
+              <button
+                type="submit"
+                disabled={
+                  submitting ||
+                  (pin !== 'BIOMETRIC_VERIFIED' && pin.length !== 4) ||
+                  (stepUpState !== null && stepUpOtp.trim().length !== 6)
+                }
+                className="w-full h-12 rounded-full bg-[#BA7E44] hover:bg-[#9C6230] disabled:bg-[#EBDDC9] disabled:text-gray-500 active:scale-[0.98] text-white text-[15px] font-semibold flex items-center justify-center gap-2 transition-all"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Processing Transfer...
+                  </>
+                ) : stepUpState ? (
+                  'Verify & Pay'
+                ) : (
+                  'Pay'
+                )}
+              </button>
+            )}
           </form>
         </div>
       )}

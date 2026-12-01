@@ -1,20 +1,25 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   ArrowDownLeft,
   ArrowUpRight,
   Bot,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   FileText,
   Gauge,
   Hash,
+  Loader2,
+  Mail,
   Plane,
   QrCode,
   Search,
   Send,
   Shield,
   ShieldCheck,
+  ShoppingBag,
   Smartphone,
   Sparkles,
   Store,
@@ -22,7 +27,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { formatNaira, NIGERIAN_BANKS } from '../data/initialState';
+import { formatNaira } from '../data/initialState';
 import type {
   Beneficiary,
   LoanState,
@@ -33,7 +38,14 @@ import type {
   UserProfile,
 } from '../types/banking';
 import { OPayLogo } from './OPayLogo';
-import { changePinApi } from '../utils/authApi';
+import {
+  askAiAssistantApi,
+  fetchMyReferralsApi,
+  fetchSupportConfigApi,
+  submitSupportTicketApi,
+  SUPPORT_EMAIL,
+  type ReferralDashboardData,
+} from '../utils/authApi';
 
 interface ActionModalsProps {
   modal: ModalType;
@@ -104,7 +116,16 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
   if (modal.kind === 'loan' || modal.kind === 'transactions' || modal.kind === 'receipt') {
     return null;
   }
-  if (modal.kind === 'transfer' || modal.kind === 'add-money') {
+  if (
+    modal.kind === 'transfer' ||
+    modal.kind === 'add-money' ||
+    modal.kind === 'settings' ||
+    modal.kind === 'admin' ||
+    modal.kind === 'verify-kyc' ||
+    modal.kind === 'assistant' ||
+    modal.kind === 'qr' ||
+    modal.kind === 'marketplace'
+  ) {
     return null;
   }
 
@@ -168,9 +189,6 @@ const ModalHeader: React.FC<{ title: string; subtitle?: string; onClose: () => v
 const ModalBody: React.FC<ActionModalsProps> = (props) => {
   const { modal, onClose, onOpenModal, balance, profile } = props;
 
-  if (modal.kind === 'transfer') {
-    return <TransferSheet {...props} mode={modal.mode} />;
-  }
   if (modal.kind === 'bills') {
     return <BillsSheet {...props} service={modal.service} />;
   }
@@ -187,7 +205,7 @@ const ModalBody: React.FC<ActionModalsProps> = (props) => {
     return <NotificationsSheet {...props} />;
   }
   if (modal.kind === 'assistant') {
-    return <AssistantSheet initialTopic={modal.topic} onClose={onClose} />;
+    return <AssistantSheet initialTopic={modal.topic} profile={profile} onClose={onClose} />;
   }
   if (modal.kind === 'qr') {
     return <QrSheet profile={profile} onClose={onClose} onPayDemo={() => onOpenModal({ kind: 'transfer', mode: 'opay' })} />;
@@ -207,19 +225,6 @@ const ModalBody: React.FC<ActionModalsProps> = (props) => {
   if (modal.kind === 'profile') {
     return <ProfileSheet profile={profile} onClose={onClose} />;
   }
-  if (modal.kind === 'settings') {
-    return (
-      <SettingsSheet
-        profile={profile}
-        onUpdateProfile={props.onUpdateProfile}
-        onReplaySplash={() => {
-          onClose();
-          props.onReplaySplash();
-        }}
-        onClose={onClose}
-      />
-    );
-  }
   if (modal.kind === 'more-services') {
     return (
       <>
@@ -232,6 +237,7 @@ const ModalBody: React.FC<ActionModalsProps> = (props) => {
             { label: 'OJunior', icon: Users, action: () => onOpenModal({ kind: 'ojunior' }) },
             { label: 'USSD *955#', icon: Hash, action: () => onOpenModal({ kind: 'ussd' }) },
             { label: 'BizPayment', icon: Store, action: () => onOpenModal({ kind: 'business' }) },
+            { label: 'Marketplace', icon: ShoppingBag, action: () => onOpenModal({ kind: 'marketplace' }) },
           ].map((item) => {
             const Icon = item.icon;
             return (
@@ -267,15 +273,25 @@ const ModalBody: React.FC<ActionModalsProps> = (props) => {
             <Store className="w-8 h-8 text-[#BA7E44]" />
           </div>
           <p className="text-[13px] text-gray-600 leading-relaxed">
-            Accept real customer bank transfers straight into your E&amp;M Pay funding account with instant Flutterwave verification.
+            Accept real customer bank transfers straight into your E&amp;M Pay funding account or apply as an Admin-verified vendor on the Delivery-Before-Payment Marketplace.
           </p>
-          <button
-            type="button"
-            onClick={() => onOpenModal({ kind: 'add-money' })}
-            className="w-full h-11 rounded-xl bg-[#BA7E44] hover:bg-[#9C6230] text-white text-sm font-semibold transition-colors"
-          >
-            Show Funding Account Number
-          </button>
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() => onOpenModal({ kind: 'add-money' })}
+              className="w-full h-11 rounded-xl bg-[#BA7E44] hover:bg-[#9C6230] text-white text-sm font-semibold transition-colors"
+            >
+              Show Funding Account Number
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenModal({ kind: 'marketplace', initialTab: 'sell' })}
+              className="w-full h-11 rounded-xl bg-[#F5EBDD] hover:bg-[#EBDDC9] text-[#9C6230] text-sm font-semibold transition-colors flex items-center justify-center gap-2"
+            >
+              <ShoppingBag className="w-4 h-4" />
+              Open Verified Seller Portal
+            </button>
+          </div>
         </div>
       </>
     );
@@ -330,220 +346,6 @@ const ModalBody: React.FC<ActionModalsProps> = (props) => {
 };
 
 /* --- Sub-modals --- */
-
-const TransferSheet: React.FC<ActionModalsProps & { mode: 'opay' | 'bank' }> = ({
-  mode,
-  balance,
-  beneficiaries,
-  profile,
-  onTransfer,
-  onOpenModal,
-  onClose,
-}) => {
-  const filteredBeneficiaries = beneficiaries.filter((b) =>
-    mode === 'opay' ? b.isOpay : !b.isOpay
-  );
-  const [accountNumber, setAccountNumber] = useState(
-    filteredBeneficiaries[0]?.accountNumber ?? ''
-  );
-  const [recipientName, setRecipientName] = useState(
-    filteredBeneficiaries[0]?.name ?? ''
-  );
-  const [bankName, setBankName] = useState(
-    mode === 'opay'
-      ? 'E&M Pay Digital Services'
-      : filteredBeneficiaries[0]?.bankName ?? NIGERIAN_BANKS[1]
-  );
-  const [amount, setAmount] = useState('1000');
-  const [note, setNote] = useState('');
-  const [pin, setPin] = useState('');
-  const [error, setError] = useState('');
-
-  const handlePickBeneficiary = (b: Beneficiary) => {
-    setAccountNumber(b.accountNumber);
-    setRecipientName(b.name);
-    setBankName(b.bankName);
-    setError('');
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const num = Number(amount);
-    if (!accountNumber.trim() || accountNumber.trim().length < 10) {
-      setError('Enter a valid 10-digit account or E&M Pay phone number.');
-      return;
-    }
-    if (!recipientName.trim()) {
-      setError('Enter the recipient account name.');
-      return;
-    }
-    if (!num || num <= 0) {
-      setError('Enter a transfer amount above ₦0.');
-      return;
-    }
-    const res = await onTransfer({
-      recipientName: recipientName.trim().toUpperCase(),
-      accountNumber: accountNumber.trim(),
-      bankName,
-      amount: num,
-      note: note.trim() || undefined,
-      pin,
-    });
-    if (res.error) {
-      setError(res.error);
-      return;
-    }
-    if (res.transaction) {
-      onOpenModal({ kind: 'receipt', transaction: res.transaction });
-    }
-  };
-
-  return (
-    <>
-      <ModalHeader
-        title={mode === 'opay' ? 'Transfer to E&M Pay Account' : 'Transfer to Bank Account'}
-        subtitle={`Available: ${formatNaira(balance)}`}
-        onClose={onClose}
-      />
-      <form onSubmit={handleSubmit} className="p-5 space-y-3.5 overflow-y-auto">
-        {filteredBeneficiaries.length > 0 && (
-          <div>
-            <div className="text-[12px] font-medium text-gray-500 mb-2">Recent Recipients</div>
-            <div className="flex gap-2 overflow-x-auto pb-1">
-              {filteredBeneficiaries.map((b) => (
-                <button
-                  key={b.id}
-                  type="button"
-                  onClick={() => handlePickBeneficiary(b)}
-                  className={`px-3 py-2 rounded-xl border text-left shrink-0 transition-colors ${
-                    accountNumber === b.accountNumber
-                      ? 'bg-[#F5EBDD] border-[#BA7E44] text-[#9C6230]'
-                      : 'bg-[#F4F6F8] border-transparent text-[#1A1D23]'
-                  }`}
-                >
-                  <div className="text-[12px] font-semibold">{b.name}</div>
-                  <div className="text-[10.5px] font-mono-tabular text-gray-500">
-                    {b.accountNumber}
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {mode === 'bank' && (
-          <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Select Bank</label>
-            <select
-              value={bankName}
-              onChange={(e) => setBankName(e.target.value)}
-              className="w-full h-11 px-3 rounded-xl bg-[#F4F6F8] text-sm font-medium outline-none focus:ring-2 focus:ring-[#BA7E44]"
-            >
-              {NIGERIAN_BANKS.filter((b) => b !== 'E&M Pay Digital Services').map((bank) => (
-                <option key={bank} value={bank}>
-                  {bank}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">
-              {mode === 'opay' ? 'E&M Pay Phone / Account No.' : 'Account Number'}
-            </label>
-            <input
-              type="text"
-              maxLength={10}
-              value={accountNumber}
-              onChange={(e) => {
-                const v = e.target.value.replace(/\D/g, '');
-                setAccountNumber(v);
-                if (v.length === 10 && !recipientName) {
-                  setRecipientName('VERIFIED RECIPIENT');
-                }
-              }}
-              placeholder="10-digit number"
-              className="w-full h-11 px-3.5 rounded-xl bg-[#F4F6F8] text-sm font-mono-tabular outline-none focus:ring-2 focus:ring-[#BA7E44]"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Recipient Name</label>
-            <input
-              type="text"
-              value={recipientName}
-              onChange={(e) => setRecipientName(e.target.value)}
-              placeholder="Account holder name"
-              className="w-full h-11 px-3.5 rounded-xl bg-[#F4F6F8] text-sm outline-none focus:ring-2 focus:ring-[#BA7E44]"
-            />
-          </div>
-        </div>
-
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">Amount (₦)</label>
-          <div className="grid grid-cols-4 gap-2 mb-2">
-            {['1000', '2000', '5000', '10000'].map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                onClick={() => setAmount(preset)}
-                className={`h-8 rounded-lg text-xs font-semibold tabular-nums ${
-                  amount === preset
-                    ? 'bg-[#BA7E44] text-white'
-                    : 'bg-[#F4F6F8] text-[#1A1D23]'
-                }`}
-              >
-                ₦{Number(preset).toLocaleString()}
-              </button>
-            ))}
-          </div>
-          <input
-            type="number"
-            min={50}
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            className="w-full h-11 px-3.5 rounded-xl bg-[#F4F6F8] text-base font-bold tabular-nums outline-none focus:ring-2 focus:ring-[#BA7E44]"
-          />
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Remark (Optional)</label>
-            <input
-              type="text"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="e.g. Lunch"
-              className="w-full h-11 px-3.5 rounded-xl bg-[#F4F6F8] text-sm outline-none focus:ring-2 focus:ring-[#BA7E44]"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">
-              4-Digit PIN
-            </label>
-            <input
-              type="password"
-              maxLength={4}
-              value={pin}
-              onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#F4F6F8] text-sm font-mono-tabular outline-none focus:ring-2 focus:ring-[#BA7E44]"
-            />
-          </div>
-        </div>
-
-        {error && <p className="text-xs font-medium text-red-500">{error}</p>}
-
-        <button
-          type="submit"
-          className="w-full h-11 rounded-xl bg-[#BA7E44] hover:bg-[#9C6230] text-white text-sm font-semibold transition-colors"
-        >
-          Confirm Transfer ({amount ? formatNaira(Number(amount)) : '₦0.00'})
-        </button>
-      </form>
-    </>
-  );
-};
 
 const BillsSheet: React.FC<
   ActionModalsProps & { service: 'airtime' | 'data' | 'tv' | 'betting' }
@@ -826,7 +628,22 @@ const TransactionsSheet: React.FC<ActionModalsProps> = ({
                   {tx.type === 'credit' ? '+' : '-'}
                   {formatNaira(tx.amount)}
                 </div>
-                <div className="text-[11px] text-[#BA7E44] font-medium">{tx.status}</div>
+                <div
+                  className={`text-[11px] font-semibold ${
+                    tx.status === 'Successful'
+                      ? 'text-[#BA7E44]'
+                      : tx.status === 'Initiated' ||
+                        tx.status === 'Processing' ||
+                        tx.status === 'Pending' ||
+                        tx.status === 'To be paid'
+                      ? 'text-amber-600'
+                      : tx.status === 'Reversed'
+                      ? 'text-[#6D28D9]'
+                      : 'text-red-600'
+                  }`}
+                >
+                  {tx.status === 'Pending' ? 'Processing' : tx.status}
+                </div>
               </div>
             </button>
           ))}
@@ -844,17 +661,51 @@ const ReceiptSheet: React.FC<{ transaction: Transaction; onClose: () => void }> 
   onClose,
 }) => {
   const [copied, setCopied] = useState(false);
+  const isSuccess = transaction.status === 'Successful';
+  const isPending =
+    transaction.status === 'Initiated' ||
+    transaction.status === 'Processing' ||
+    transaction.status === 'Pending' ||
+    transaction.status === 'To be paid';
+  const isReversed = transaction.status === 'Reversed';
+  const displayStatus = transaction.status === 'Pending' ? 'Processing' : transaction.status;
 
   return (
     <>
       <ModalHeader title="Transaction Receipt" onClose={onClose} />
       <div className="p-5 space-y-4 overflow-y-auto">
         <div className="rounded-2xl bg-[#FAF7F2] p-5 text-center">
-          <div className="w-11 h-11 rounded-full bg-[#BA7E44] text-white flex items-center justify-center mx-auto">
-            <CheckCircle2 className="w-6 h-6" />
+          <div
+            className={`w-11 h-11 rounded-full text-white flex items-center justify-center mx-auto ${
+              isSuccess
+                ? 'bg-[#BA7E44]'
+                : isPending
+                ? 'bg-amber-600'
+                : isReversed
+                ? 'bg-[#6D28D9]'
+                : 'bg-red-600'
+            }`}
+          >
+            {isSuccess ? (
+              <CheckCircle2 className="w-6 h-6" />
+            ) : isPending ? (
+              <Clock className="w-6 h-6" />
+            ) : (
+              <AlertCircle className="w-6 h-6" />
+            )}
           </div>
-          <div className="mt-2.5 text-xs font-semibold text-[#9C6230] uppercase tracking-wide">
-            {transaction.status}
+          <div
+            className={`mt-2.5 text-xs font-semibold uppercase tracking-wide ${
+              isSuccess
+                ? 'text-[#9C6230]'
+                : isPending
+                ? 'text-amber-700'
+                : isReversed
+                ? 'text-[#6D28D9]'
+                : 'text-red-600'
+            }`}
+          >
+            {displayStatus}
           </div>
           <div className="mt-1 text-2xl font-bold text-[#1A1D23] tabular-nums">
             {transaction.type === 'credit' ? '+' : '-'}
@@ -1023,97 +874,339 @@ const NotificationsSheet: React.FC<ActionModalsProps> = ({
   </>
 );
 
-const AssistantSheet: React.FC<{ initialTopic?: string; onClose: () => void }> = ({
-  initialTopic,
-  onClose,
-}) => {
-  const initialReplies: Record<string, string> = {
-    'Successful but not credited':
-      'NIP interbank transfers usually settle within 1–5 minutes. Share your 12-digit Transaction Reference to run an instant status trace.',
-    'Erroneous Transfer':
-      'If funds were sent to the wrong account, we can file an immediate recall request with the receiving bank. Provide the Transaction Reference below.',
-    'Internet Fraud':
-      'Your account protection is active. We can freeze outgoing transfers immediately and lock suspicious sessions.',
-    'Account Theft':
-      'Tap "Freeze Account" in Security Center or confirm your BVN details here to reset all device sessions immediately.',
+const AssistantSheet: React.FC<{
+  initialTopic?: string;
+  profile: UserProfile;
+  onClose: () => void;
+}> = ({ initialTopic, profile, onClose }) => {
+  const [supportEmail, setSupportEmail] = useState(SUPPORT_EMAIL);
+  const [aiConfigured, setAiConfigured] = useState(true);
+  const [viewMode, setViewMode] = useState<'chat' | 'ticket'>('chat');
+  const [messages, setMessages] = useState<{ from: 'bot' | 'user'; text: string }[]>(() => [
+    {
+      from: 'bot',
+      text: `Hello${profile.firstName ? ` ${profile.firstName}` : ''}! I am your FastDL Bank AI Smart Assistant. Ask me about bank transfers, pending transactions, KYC, or contact Customer Service at ${SUPPORT_EMAIL}.`,
+    },
+  ]);
+  const [input, setInput] = useState('');
+  const [askingAi, setAskingAi] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
+
+  // Support ticket state
+  const [ticketEmail, setTicketEmail] = useState(profile.email || '');
+  const [ticketSubject, setTicketSubject] = useState(initialTopic || '');
+  const [ticketCategory, setTicketCategory] = useState(
+    initialTopic?.toLowerCase().includes('dispute') ? 'Transfer Dispute' : 'General Support'
+  );
+  const [ticketMessage, setTicketMessage] = useState(initialTopic ? `${initialTopic}\n` : '');
+  const [submittingTicket, setSubmittingTicket] = useState(false);
+  const [ticketResult, setTicketResult] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchSupportConfigApi().then((res) => {
+      if (cancelled) return;
+      if (res.data.supportEmail) setSupportEmail(res.data.supportEmail);
+      if (typeof res.data.aiConfigured === 'boolean') setAiConfigured(res.data.aiConfigured);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!initialTopic) return;
+    const starter: Array<{ from: 'bot' | 'user'; text: string }> = [
+      {
+        from: 'bot',
+        text: `Hello${profile.firstName ? ` ${profile.firstName}` : ''}! Checking "${initialTopic}" with AI Assistant...`,
+      },
+      { from: 'user', text: initialTopic },
+    ];
+    setMessages(starter);
+    setAskingAi(true);
+    void askAiAssistantApi({
+      messages: [{ role: 'user', text: initialTopic }],
+      topic: initialTopic,
+    })
+      .then((res) => {
+        const reply =
+          res.ok && res.data.reply
+            ? res.data.reply
+            : res.data.error ||
+              `Please email Customer Service at ${SUPPORT_EMAIL} with your Transaction Reference for urgent investigation.`;
+        setMessages((prev) => [...prev, { from: 'bot', text: reply }]);
+      })
+      .finally(() => {
+        setAskingAi(false);
+      });
+  }, [initialTopic, profile.firstName]);
+
+  const handleSend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = input.trim();
+    if (!text || askingAi) return;
+    const nextHistory = [...messages, { from: 'user' as const, text }];
+    setMessages(nextHistory);
+    setInput('');
+    setAskingAi(true);
+    try {
+      const apiMessages = nextHistory
+        .slice(-10)
+        .filter((m, idx) => !(idx === 0 && m.from === 'bot'))
+        .map((m) => ({
+          role: (m.from === 'user' ? 'user' : 'model') as 'user' | 'model',
+          text: m.text,
+        }));
+      const res = await askAiAssistantApi({ messages: apiMessages });
+      const replyText =
+        res.ok && res.data.reply
+          ? res.data.reply
+          : res.data.error ||
+            `I could not connect to the AI service right now. Please email ${supportEmail} or submit a support ticket below.`;
+      setMessages((prev) => [...prev, { from: 'bot', text: replyText }]);
+    } finally {
+      setAskingAi(false);
+    }
   };
 
-  const [messages, setMessages] = useState<{ from: 'bot' | 'user'; text: string }[]>(() => {
-    const base: { from: 'bot' | 'user'; text: string }[] = [
-      {
-        from: 'bot',
-        text: 'Hello! I am E&M Pay Smart Assistant. How can I help with your account today?',
-      },
-    ];
-    if (initialTopic) {
-      base.push({ from: 'user', text: initialTopic });
-      base.push({
-        from: 'bot',
-        text: initialReplies[initialTopic] ?? 'I have opened a priority ticket for your request.',
-      });
-    }
-    return base;
-  });
-  const [input, setInput] = useState('');
-
-  const handleSend = (e: React.FormEvent) => {
+  const handleSubmitTicket = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim()) return;
-    const text = input.trim();
-    setMessages((prev) => [
-      ...prev,
-      { from: 'user', text },
-      {
-        from: 'bot',
-        text: `Thanks — we logged "${text}" under your support queue. Expected response time: under 2 minutes.`,
-      },
-    ]);
-    setInput('');
+    if (submittingTicket) return;
+    setTicketResult(null);
+    const refMatch = `${ticketSubject} ${ticketMessage}`.match(/EMP_[A-Z0-9_]+/i);
+    setSubmittingTicket(true);
+    try {
+      const res = await submitSupportTicketApi({
+        subject: ticketSubject.trim() || 'Customer Support Request',
+        category: ticketCategory,
+        message: ticketMessage.trim(),
+        email: ticketEmail.trim(),
+        customerName: profile.fullName || profile.firstName,
+        ...(refMatch ? { transactionReference: refMatch[0] } : {}),
+      });
+      if (!res.ok) {
+        setTicketResult({
+          type: 'err',
+          text: res.data.error || `Unable to log ticket. Email ${supportEmail} directly.`,
+        });
+        return;
+      }
+      setTicketResult({
+        type: 'ok',
+        text:
+          res.data.message ||
+          `Ticket ${res.data.ticket?.id || ''} logged for ${supportEmail}.`,
+      });
+      setTicketMessage('');
+    } finally {
+      setSubmittingTicket(false);
+    }
   };
 
   return (
     <>
-      <ModalHeader title="E&M Pay Smart Assistant" subtitle="24/7 Account & Dispute Support" onClose={onClose} />
-      <div className="p-4 space-y-3 overflow-y-auto max-h-[55vh]">
-        {messages.map((m, idx) => (
-          <div
-            key={idx}
-            className={`flex ${m.from === 'user' ? 'justify-end' : 'justify-start'}`}
+      <ModalHeader
+        title="FastDL Bank AI & Customer Service"
+        subtitle={`24/7 AI Assistant · Support: ${supportEmail}`}
+        onClose={onClose}
+      />
+
+      {/* Support Email Banner + Mode Switch */}
+      <div className="px-4 py-2.5 bg-[#FAF7F2] border-b border-gray-100 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <Mail className="w-3.5 h-3.5 text-[#BA7E44] shrink-0" />
+          <a
+            href={`mailto:${supportEmail}`}
+            className="text-xs font-semibold text-[#9C6230] hover:underline truncate"
           >
-            <div
-              className={`max-w-[82%] px-3.5 py-2.5 rounded-2xl text-[13px] leading-relaxed ${
-                m.from === 'user'
-                  ? 'bg-[#BA7E44] text-white rounded-br-xs'
-                  : 'bg-[#F4F6F8] text-[#1A1D23] rounded-bl-xs'
-              }`}
-            >
-              {m.from === 'bot' && (
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#BA7E44] mb-1">
-                  <Bot className="w-3.5 h-3.5" />
-                  Support Bot
+            {supportEmail}
+          </a>
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText(supportEmail);
+              setCopiedEmail(true);
+              window.setTimeout(() => setCopiedEmail(false), 1500);
+            }}
+            className="text-[11px] font-semibold text-gray-500 hover:text-[#1A1D23] inline-flex items-center gap-0.5 shrink-0"
+          >
+            {copiedEmail ? <Check className="w-3 h-3 text-[#BA7E44]" /> : <Copy className="w-3 h-3" />}
+            <span>{copiedEmail ? 'Copied' : 'Copy'}</span>
+          </button>
+        </div>
+
+        <div className="flex bg-white p-0.5 rounded-lg border border-gray-200 text-[11px] font-semibold">
+          <button
+            type="button"
+            onClick={() => setViewMode('chat')}
+            className={`px-2.5 py-1 rounded-md transition-colors ${
+              viewMode === 'chat' ? 'bg-[#BA7E44] text-white' : 'text-gray-600'
+            }`}
+          >
+            AI Assistant
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('ticket')}
+            className={`px-2.5 py-1 rounded-md transition-colors ${
+              viewMode === 'ticket' ? 'bg-[#BA7E44] text-white' : 'text-gray-600'
+            }`}
+          >
+            Email Ticket
+          </button>
+        </div>
+      </div>
+
+      {viewMode === 'chat' ? (
+        <>
+          <div className="p-4 space-y-3 overflow-y-auto max-h-[50vh]">
+            {!aiConfigured && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11.5px] text-amber-900">
+                AI responses require a server GEMINI_API_KEY. You can still submit a Customer Service ticket or email{' '}
+                <a href={`mailto:${supportEmail}`} className="font-bold underline">
+                  {supportEmail}
+                </a>
+                .
+              </div>
+            )}
+            {messages.map((m, idx) => (
+              <div
+                key={idx}
+                className={`flex ${m.from === 'user' ? 'justify-end' : 'justify-start'}`}
+              >
+                <div
+                  className={`max-w-[85%] px-3.5 py-2.5 rounded-2xl text-[13px] leading-relaxed whitespace-pre-wrap ${
+                    m.from === 'user'
+                      ? 'bg-[#BA7E44] text-white rounded-br-xs'
+                      : 'bg-[#F4F6F8] text-[#1A1D23] rounded-bl-xs'
+                  }`}
+                >
+                  {m.from === 'bot' && (
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#BA7E44] mb-1">
+                      <Bot className="w-3.5 h-3.5" />
+                      FastDL AI Assistant
+                    </div>
+                  )}
+                  {m.text}
                 </div>
-              )}
-              {m.text}
+              </div>
+            ))}
+            {askingAi && (
+              <div className="flex justify-start">
+                <div className="px-3.5 py-2 rounded-2xl bg-[#F4F6F8] text-xs text-gray-500 inline-flex items-center gap-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#BA7E44]" />
+                  Thinking...
+                </div>
+              </div>
+            )}
+          </div>
+          <form onSubmit={handleSend} className="p-3 border-t border-gray-100 flex gap-2">
+            <input
+              type="text"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder="Ask about a transfer, balance, KYC, or fee..."
+              disabled={askingAi}
+              className="flex-1 h-10 px-3.5 rounded-xl bg-[#F4F6F8] text-sm outline-none focus:ring-2 focus:ring-[#BA7E44]"
+            />
+            <button
+              type="submit"
+              disabled={askingAi || !input.trim()}
+              aria-label="Send message"
+              className="w-10 h-10 rounded-xl bg-[#BA7E44] hover:bg-[#9C6230] disabled:opacity-50 text-white flex items-center justify-center"
+            >
+              <Send className="w-4 h-4" />
+            </button>
+          </form>
+        </>
+      ) : (
+        <form onSubmit={handleSubmitTicket} className="p-4 space-y-3 overflow-y-auto max-h-[60vh]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[11.5px] font-medium text-gray-600 mb-1">
+                Your Reply Email *
+              </label>
+              <input
+                type="email"
+                required
+                value={ticketEmail}
+                onChange={(e) => setTicketEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="w-full h-10 px-3 rounded-xl bg-[#F4F6F8] text-xs outline-none focus:ring-2 focus:ring-[#BA7E44]"
+              />
+            </div>
+            <div>
+              <label className="block text-[11.5px] font-medium text-gray-600 mb-1">Category</label>
+              <select
+                value={ticketCategory}
+                onChange={(e) => setTicketCategory(e.target.value)}
+                className="w-full h-10 px-3 rounded-xl bg-[#F4F6F8] text-xs outline-none focus:ring-2 focus:ring-[#BA7E44]"
+              >
+                <option value="Transfer Dispute">Transfer Dispute</option>
+                <option value="Deposit Not Credited">Deposit Not Credited</option>
+                <option value="Account & KYC">Account &amp; KYC</option>
+                <option value="General Support">General Support</option>
+              </select>
             </div>
           </div>
-        ))}
-      </div>
-      <form onSubmit={handleSend} className="p-3 border-t border-gray-100 flex gap-2">
-        <input
-          type="text"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Describe your issue or reference..."
-          className="flex-1 h-10 px-3.5 rounded-xl bg-[#F4F6F8] text-sm outline-none focus:ring-2 focus:ring-[#BA7E44]"
-        />
-        <button
-          type="submit"
-          aria-label="Send message"
-          className="w-10 h-10 rounded-xl bg-[#BA7E44] hover:bg-[#9C6230] text-white flex items-center justify-center"
-        >
-          <Send className="w-4 h-4" />
-        </button>
-      </form>
+
+          <div>
+            <label className="block text-[11.5px] font-medium text-gray-600 mb-1">Subject</label>
+            <input
+              type="text"
+              value={ticketSubject}
+              onChange={(e) => setTicketSubject(e.target.value)}
+              placeholder="e.g. Pending Bank Transfer EMP_TRF_..."
+              className="w-full h-10 px-3 rounded-xl bg-[#F4F6F8] text-xs outline-none focus:ring-2 focus:ring-[#BA7E44]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11.5px] font-medium text-gray-600 mb-1">
+              Issue Description *
+            </label>
+            <textarea
+              required
+              rows={3}
+              value={ticketMessage}
+              onChange={(e) => setTicketMessage(e.target.value)}
+              placeholder="Include your transaction reference, recipient bank, and amount..."
+              className="w-full p-3 rounded-xl bg-[#F4F6F8] text-xs outline-none focus:ring-2 focus:ring-[#BA7E44]"
+            />
+          </div>
+
+          {ticketResult && (
+            <div
+              className={`rounded-xl px-3 py-2 text-xs font-medium ${
+                ticketResult.type === 'ok'
+                  ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                  : 'bg-red-50 border border-red-200 text-red-700'
+              }`}
+            >
+              {ticketResult.text}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={submittingTicket}
+            className="w-full h-10 rounded-xl bg-[#BA7E44] hover:bg-[#9C6230] disabled:opacity-50 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+          >
+            {submittingTicket ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                Sending to {supportEmail}...
+              </>
+            ) : (
+              `Send Ticket to ${supportEmail}`
+            )}
+          </button>
+        </form>
+      )}
     </>
   );
 };
@@ -1232,30 +1325,102 @@ const InvitationSheet: React.FC<{ profile: UserProfile; onClose: () => void }> =
   profile,
   onClose,
 }) => {
-  const [copied, setCopied] = useState(false);
-  const code = `EMP-${profile.firstName.slice(0, 4)}82`;
+  const [copied, setCopied] = useState<'code' | 'link' | null>(null);
+  const [refData, setRefData] = useState<Partial<ReferralDashboardData> | null>(null);
+
+  useEffect(() => {
+    void fetchMyReferralsApi().then((res) => {
+      if (res.ok) setRefData(res.data);
+    });
+  }, []);
+
+  const code =
+    refData?.referralCode ||
+    profile.referralCode ||
+    `FDL${(profile.firstName || 'FD').slice(0, 2).toUpperCase()}${(profile.accountNumber || '000000').slice(-6)}`;
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://fastdl.bank';
+  const link = refData?.referralLink || `${origin}/?ref=${encodeURIComponent(code)}`;
+  const perBonus = refData?.perReferralBonus ?? 1200;
+  const welcomeBonus = refData?.refereeWelcomeBonus ?? 500;
+
   return (
     <>
-      <ModalHeader title="Invitation Bonus" subtitle="Earn up to ₦6,300 inviting friends" onClose={onClose} />
+      <ModalHeader
+        title="Real-Time Referrals"
+        subtitle={`Earn ₦${perBonus.toLocaleString('en-NG')} cash per friend · Friend gets ₦${welcomeBonus.toLocaleString('en-NG')}`}
+        onClose={onClose}
+      />
       <div className="p-5 space-y-4">
-        <div className="p-4 rounded-2xl bg-gradient-to-r from-[#F5EBDD] to-[#FDF6E4] flex items-center justify-between">
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="p-3 rounded-2xl bg-[#FAF5EE] border border-[#BA7E44]/20">
+            <div className="text-[11px] text-gray-500">Friends Joined</div>
+            <div className="text-lg font-extrabold text-[#1A1D23] font-mono-tabular mt-0.5">
+              {refData?.invitedCount ?? 0}
+            </div>
+          </div>
+          <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200">
+            <div className="text-[11px] text-emerald-700">Total Cash Earned</div>
+            <div className="text-lg font-extrabold text-emerald-700 font-mono-tabular mt-0.5">
+              {formatNaira(refData?.totalBonusEarned ?? 0)}
+            </div>
+          </div>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-gradient-to-r from-[#F5EBDD] to-[#FDF6E4] flex items-center justify-between gap-2">
           <div>
-            <div className="text-xs text-gray-600">Your Referral Code</div>
+            <div className="text-xs text-gray-600">Your Personal Referral Code</div>
             <div className="text-xl font-mono-tabular font-bold text-[#1A1D23] mt-0.5">{code}</div>
           </div>
           <button
             type="button"
             onClick={() => {
               navigator.clipboard?.writeText(code);
-              setCopied(true);
-              window.setTimeout(() => setCopied(false), 1600);
+              setCopied('code');
+              window.setTimeout(() => setCopied(null), 1600);
             }}
-            className="px-3.5 py-2 rounded-xl bg-[#BA7E44] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            className="px-3.5 py-2 rounded-xl bg-[#BA7E44] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
           >
-            {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-            {copied ? 'Copied' : 'Copy Code'}
+            {copied === 'code' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            {copied === 'code' ? 'Copied' : 'Copy Code'}
           </button>
         </div>
+
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            readOnly
+            value={link}
+            className="flex-1 h-10 px-3 rounded-xl bg-[#F4F6F8] text-xs font-mono text-gray-700 outline-none truncate"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText(link);
+              setCopied('link');
+              window.setTimeout(() => setCopied(null), 1600);
+            }}
+            className="h-10 px-3 rounded-xl bg-[#1A1D23] text-white text-xs font-bold shrink-0"
+          >
+            {copied === 'link' ? 'Copied!' : 'Copy Link'}
+          </button>
+        </div>
+
+        {(refData?.invitedUsers?.length ?? 0) > 0 && (
+          <div className="rounded-2xl border border-gray-100 divide-y divide-gray-100 max-h-36 overflow-y-auto text-xs">
+            {refData!.invitedUsers!.map((inv) => (
+              <div key={inv.normalizedPhone} className="px-3.5 py-2 flex items-center justify-between">
+                <div>
+                  <div className="font-bold text-[#1A1D23]">{inv.firstName}</div>
+                  <div className="text-[10.5px] text-gray-500">{inv.phoneMasked}</div>
+                </div>
+                <span className="font-bold text-emerald-700 font-mono-tabular">
+                  +{formatNaira(inv.bonusAmount)}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
         <button
           type="button"
           onClick={onClose}
@@ -1369,132 +1534,3 @@ const ProfileSheet: React.FC<{ profile: UserProfile; onClose: () => void }> = ({
     </div>
   </>
 );
-
-const SettingsSheet: React.FC<{
-  profile: UserProfile;
-  onUpdateProfile: (patch: Partial<UserProfile>) => void;
-  onReplaySplash: () => void;
-  onClose: () => void;
-}> = ({ onReplaySplash, onClose }) => {
-  const [currentPin, setCurrentPin] = useState('');
-  const [newPin, setNewPin] = useState('');
-  const [confirmPin, setConfirmPin] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
-
-  const handleSavePin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (loading) return;
-    if (currentPin.length !== 4 || newPin.length !== 4 || confirmPin.length !== 4) {
-      setErrorMsg('All PIN fields must be 4 digits.');
-      return;
-    }
-    if (newPin !== confirmPin) {
-      setErrorMsg('New PIN and Confirm PIN do not match.');
-      return;
-    }
-    setLoading(true);
-    setErrorMsg('');
-    setSuccessMsg('');
-    try {
-      const res = await changePinApi({ currentPin, newPin, confirmPin });
-      if (!res.ok) {
-        setErrorMsg(res.data.error || 'Could not update security PIN.');
-        return;
-      }
-      setSuccessMsg('Security PIN updated successfully!');
-      window.setTimeout(() => {
-        onClose();
-      }, 1200);
-    } catch {
-      setErrorMsg('Unable to reach server to update PIN.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <>
-      <ModalHeader title="Security Settings" subtitle="Change 4-Digit Security PIN" onClose={onClose} />
-      <form onSubmit={handleSavePin} className="p-5 space-y-4">
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">
-            Current 4-Digit PIN *
-          </label>
-          <input
-            type="password"
-            inputMode="numeric"
-            maxLength={4}
-            required
-            value={currentPin}
-            onChange={(e) => {
-              setCurrentPin(e.target.value.replace(/\D/g, '').slice(0, 4));
-              setErrorMsg('');
-            }}
-            placeholder="••••"
-            className="w-full h-11 px-3.5 rounded-xl bg-[#F4F6F8] text-center font-mono-tabular tracking-widest text-sm outline-none focus:ring-2 focus:ring-[#BA7E44]"
-          />
-        </div>
-
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">
-            New 4-Digit PIN *
-          </label>
-          <input
-            type="password"
-            inputMode="numeric"
-            maxLength={4}
-            required
-            value={newPin}
-            onChange={(e) => {
-              setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4));
-              setErrorMsg('');
-            }}
-            placeholder="••••"
-            className="w-full h-11 px-3.5 rounded-xl bg-[#F4F6F8] text-center font-mono-tabular tracking-widest text-sm outline-none focus:ring-2 focus:ring-[#BA7E44]"
-          />
-        </div>
-
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">
-            Confirm New 4-Digit PIN *
-          </label>
-          <input
-            type="password"
-            inputMode="numeric"
-            maxLength={4}
-            required
-            value={confirmPin}
-            onChange={(e) => {
-              setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 4));
-              setErrorMsg('');
-            }}
-            placeholder="••••"
-            className="w-full h-11 px-3.5 rounded-xl bg-[#F4F6F8] text-center font-mono-tabular tracking-widest text-sm outline-none focus:ring-2 focus:ring-[#BA7E44]"
-          />
-        </div>
-
-        {errorMsg && <p className="text-xs font-medium text-red-500">{errorMsg}</p>}
-        {successMsg && <p className="text-xs font-medium text-emerald-600">{successMsg}</p>}
-
-        <button
-          type="submit"
-          disabled={loading || currentPin.length !== 4 || newPin.length !== 4 || confirmPin.length !== 4}
-          className="w-full h-11 rounded-xl bg-[#BA7E44] hover:bg-[#9C6230] disabled:opacity-50 text-white text-sm font-semibold transition-colors"
-        >
-          {loading ? 'Updating PIN...' : 'Save New Security PIN'}
-        </button>
-
-        <button
-          type="button"
-          onClick={onReplaySplash}
-          className="w-full h-10 rounded-xl bg-[#F5EBDD] hover:bg-[#F5EBDD] text-[#9C6230] text-xs font-semibold flex items-center justify-center gap-1.5"
-        >
-          <Sparkles className="w-4 h-4" />
-          Replay E&amp;M Pay Splash Screen
-        </button>
-      </form>
-    </>
-  );
-};

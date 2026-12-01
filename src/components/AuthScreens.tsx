@@ -22,10 +22,14 @@ import {
   forgotPinVerifyApi,
   loginAccountApi,
   registerAccountApi,
+  rememberKnownEmailForPhone,
   requestOtpApi,
+  restoreAccountByEmailApi,
   verifyOtpApi,
 } from '../utils/authApi';
+import { dispatchPhoneNotification } from '../utils/phoneNotifications';
 import { OPayWordmark } from './OPayLogo';
+import type { UserSettingsPreferences } from '../types/banking';
 
 export interface BackendAccountPayload {
   normalizedPhone: string;
@@ -59,6 +63,8 @@ export interface BackendAccountPayload {
     twoFactorEnabled: boolean;
     dailyTransferLimit: number;
     hasPin?: boolean;
+    isAdmin?: boolean;
+    preferences?: UserSettingsPreferences;
   };
   transactions: unknown[];
   savingsGoals: unknown[];
@@ -82,6 +88,40 @@ export interface BackendAccountPayload {
     orderRef: string;
     flwRef?: string;
     createdAt: string;
+  };
+  faceVerification?: {
+    enrolled: boolean;
+    enrolledAt?: string;
+    updatedAt?: string;
+  };
+  trustedDevices?: Array<{
+    deviceId: string;
+    label: string;
+    firstSeenAt: string;
+    lastUsedAt: string;
+  }>;
+  aiSecurityLogs?: Array<{
+    id: string;
+    event: string;
+    riskScore: number;
+    reasons: string[];
+    deviceLabel: string;
+    outcome: 'passed' | 'blocked' | 'challenged';
+    timestamp: string;
+  }>;
+  frozen?: boolean;
+  referralCode?: string;
+  referralStats?: {
+    invitedCount: number;
+    totalBonusEarned: number;
+    invitedUsers: Array<{
+      normalizedPhone: string;
+      firstName: string;
+      phoneMasked: string;
+      joinedAt: string;
+      bonusAmount: number;
+      status: 'Credited' | 'Pending';
+    }>;
   };
   firebaseUid?: string;
 }
@@ -112,6 +152,9 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
   const [pin, setPin] = useState('');
   const [loginError, setLoginError] = useState('');
   const [loginNotRegistered, setLoginNotRegistered] = useState(false);
+  const [showEmailRestore, setShowEmailRestore] = useState(false);
+  const [restoreEmail, setRestoreEmail] = useState('');
+  const [restoringByEmail, setRestoringByEmail] = useState(false);
   const [loading, setLoading] = useState(false);
 
   // Forgot PIN recovery state
@@ -120,6 +163,7 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
   const [forgotNormalizedPhone, setForgotNormalizedPhone] = useState('');
   const [forgotMaskedEmail, setForgotMaskedEmail] = useState('');
   const [forgotOtp, setForgotOtp] = useState('');
+  const [forgotDevOtp, setForgotDevOtp] = useState('');
   const [forgotResetToken, setForgotResetToken] = useState('');
   const [forgotNewPin, setForgotNewPin] = useState('');
   const [forgotConfirmPin, setForgotConfirmPin] = useState('');
@@ -132,11 +176,18 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
   const [displayPhone, setDisplayPhone] = useState('');
   const [maskedEmail, setMaskedEmail] = useState('');
   const [emailVerificationToken, setEmailVerificationToken] = useState('');
-  const [showInvite, setShowInvite] = useState(false);
-  const [inviteCode, setInviteCode] = useState('');
+  const [showInvite, setShowInvite] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return Boolean(new URLSearchParams(window.location.search).get('ref'));
+  });
+  const [inviteCode, setInviteCode] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    return (new URLSearchParams(window.location.search).get('ref') || '').trim().toUpperCase();
+  });
   const [agreedTerms, setAgreedTerms] = useState(true);
   const [signupStep, setSignupStep] = useState<'phone' | 'otp' | 'details' | 'success'>('phone');
   const [otpInput, setOtpInput] = useState('');
+  const [devOtpCode, setDevOtpCode] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
 
   // Registration step 3 (BVN + Personal Details + Confirmed PIN)
@@ -150,6 +201,7 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
   const [detectingBvn, setDetectingBvn] = useState(false);
   const [bvnDetectionNote, setBvnDetectionNote] = useState('');
   const [bvnDetectedSuccess, setBvnDetectedSuccess] = useState(false);
+  const [skipKyc, setSkipKyc] = useState(false);
   const [consentAccepted, setConsentAccepted] = useState(true);
   const [copiedVa, setCopiedVa] = useState(false);
   const [signupError, setSignupError] = useState('');
@@ -219,6 +271,39 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
     }
   };
 
+  const handleRestoreByEmail = async () => {
+    const cleanEmail = restoreEmail.trim();
+    if (!isLoginValid || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || restoringByEmail) {
+      setLoginError('Enter the valid email address you used during signup.');
+      return;
+    }
+    setRestoringByEmail(true);
+    setLoginError('');
+    try {
+      const { ok, data } = await restoreAccountByEmailApi({
+        phone: loginIdentifier.trim(),
+        email: cleanEmail,
+      });
+      if (!ok) {
+        setLoginError(
+          data.error || 'No backed-up account matched that phone number and email address.'
+        );
+        return;
+      }
+      setLoginNotRegistered(false);
+      setShowEmailRestore(false);
+      setLoginFirstName(data.firstName || 'USER');
+      setLoginNormalizedPhone(data.normalizedPhone || '');
+      setLoginDisplayPhone(data.displayPhone || loginIdentifier.trim());
+      setPin('');
+      setLoginStep('verify');
+    } catch {
+      setLoginError('Unable to reach server to restore your account.');
+    } finally {
+      setRestoringByEmail(false);
+    }
+  };
+
   const submitPinLogin = async (enteredPin: string) => {
     setLoading(true);
     setLoginError('');
@@ -256,6 +341,7 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
     setForgotPhone(loginDisplayPhone || loginIdentifier || '');
     setForgotEmail('');
     setForgotOtp('');
+    setForgotDevOtp('');
     setForgotResetToken('');
     setForgotNewPin('');
     setForgotConfirmPin('');
@@ -280,8 +366,16 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
       setForgotNormalizedPhone(data.normalizedPhone);
       setForgotMaskedEmail(data.maskedEmail || forgotEmail.trim());
       setForgotOtp('');
+      setForgotDevOtp(data.otpCode || '');
       setResendCooldown(60);
       setLoginStep('forgot_otp');
+      if (data.otpCode) {
+        void dispatchPhoneNotification({
+          title: 'PIN Recovery Code 🔐',
+          body: `Your 6-digit recovery code is ${data.otpCode}.`,
+          tag: `forgot_pin_${data.normalizedPhone}`,
+        });
+      }
     } catch {
       setLoginError('Unable to reach server for PIN recovery.');
     } finally {
@@ -364,10 +458,12 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
         return;
       }
       setNormalizedPhone(data.normalizedPhone);
+      rememberKnownEmailForPhone(data.normalizedPhone, signupEmail.trim());
       setDisplayPhone(data.displayPhone || signupPhone.trim());
       setMaskedEmail(data.maskedEmail || signupEmail.trim());
+      setDevOtpCode(data.otpCode || '');
       setEmailVerificationToken('');
-      setOtpInput('');
+      setOtpInput(data.otpCode || '');
       setResendCooldown(60);
       setSignupStep('otp');
     } catch {
@@ -476,39 +572,8 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
     }
   };
 
-  const handleCompleteRegistration = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanId = idNumber.replace(/\D/g, '');
-    if (!signupFullName.trim() || !address.trim() || loading) {
-      setSignupError('Enter your full name and residential address.');
-      return;
-    }
-    if (!/^\d{4}$/.test(newPin)) {
-      setSignupError('Create a valid 4-digit numeric security PIN.');
-      return;
-    }
-    if (newPin !== confirmPin) {
-      setSignupError('Security PIN and Confirm PIN do not match.');
-      return;
-    }
-    if (cleanId.length !== 11) {
-      setSignupError(
-        `Enter your valid 11-digit ${idType.toUpperCase()} to generate your real bank account number.`
-      );
-      return;
-    }
-    if (!consentAccepted) {
-      setSignupError(
-        'User consent is required before verifying identity under Nigerian Data Protection Regulation (NDPR).'
-      );
-      return;
-    }
-    if (!emailVerificationToken) {
-      setSignupError('Email 6-digit OTP verification is required first.');
-      setSignupStep('phone');
-      return;
-    }
-
+  const executeRegistrationRequest = async () => {
+    const cleanId = skipKyc ? '' : idNumber.replace(/\D/g, '');
     setLoading(true);
     setSignupError('');
 
@@ -524,9 +589,9 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
         pin: newPin,
         confirmPin,
         inviteCode: inviteCode.trim(),
-        idType,
-        idNumber: cleanId,
-        consentAccepted: true,
+        ...(cleanId.length === 11
+          ? { idType, idNumber: cleanId, consentAccepted: true }
+          : { consentAccepted: false }),
       });
       if (!ok || !data.account) {
         setSignupError(data.error || 'Could not create account.');
@@ -539,6 +604,42 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleCompleteRegistration = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanId = skipKyc ? '' : idNumber.replace(/\D/g, '');
+    if (!signupFullName.trim() || !address.trim() || loading) {
+      setSignupError('Enter your full name and residential address.');
+      return;
+    }
+    if (!/^\d{4}$/.test(newPin)) {
+      setSignupError('Create a valid 4-digit numeric security PIN.');
+      return;
+    }
+    if (newPin !== confirmPin) {
+      setSignupError('Security PIN and Confirm PIN do not match.');
+      return;
+    }
+    if (!skipKyc && cleanId.length > 0 && cleanId.length !== 11) {
+      setSignupError(
+        `Enter a valid 11-digit ${idType.toUpperCase()} or choose Skip for now (Tier 1).`
+      );
+      return;
+    }
+    if (!skipKyc && cleanId.length === 11 && !consentAccepted) {
+      setSignupError(
+        'User consent is required before verifying identity under Nigerian Data Protection Regulation (NDPR).'
+      );
+      return;
+    }
+    if (!emailVerificationToken) {
+      setSignupError('Email 6-digit OTP verification is required first.');
+      setSignupStep('phone');
+      return;
+    }
+
+    await executeRegistrationRequest();
   };
 
   if (mode === 'login') {
@@ -599,12 +700,13 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
                   id="login-identifier"
                   type="tel"
                   inputMode="numeric"
-                  maxLength={14}
+                  maxLength={18}
                   value={loginIdentifier}
                   onChange={(e) => {
                     setLoginIdentifier(e.target.value.replace(/[^\d+]/g, ''));
                     setLoginError('');
                     setLoginNotRegistered(false);
+                    setShowEmailRestore(false);
                   }}
                   placeholder="08012345678"
                   autoFocus
@@ -626,21 +728,64 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
               </div>
 
               {loginError && (
-                <div className="mt-4 p-3.5 rounded-xl bg-[#FFF1F2] border border-[#FECDD3] text-[13px] text-[#BE123C]">
+                <div className="mt-4 p-3.5 rounded-xl bg-[#FFF1F2] border border-[#FECDD3] text-[13px] text-[#BE123C] space-y-2.5">
                   <p className="font-medium">{loginError}</p>
                   {loginNotRegistered && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const digits = loginIdentifier.replace(/\D/g, '');
-                        if (digits) setSignupPhone(digits.slice(-11));
-                        setLoginError('');
-                        onSwitchMode('signup');
-                      }}
-                      className="mt-2 font-semibold text-[#BA7E44] hover:underline"
-                    >
-                      Get an E&amp;M Pay Account with this number →
-                    </button>
+                    <div className="space-y-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const digits = loginIdentifier.replace(/\D/g, '');
+                          if (digits) setSignupPhone(digits.slice(-10));
+                          setLoginError('');
+                          onSwitchMode('signup');
+                        }}
+                        className="block font-semibold text-[#BA7E44] hover:underline text-left"
+                      >
+                        Get an E&amp;M Pay Account with this number →
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowEmailRestore((v) => !v)}
+                        className="block text-[12.5px] font-semibold text-[#1A1D23] hover:underline text-left"
+                      >
+                        {showEmailRestore
+                          ? 'Hide Email Account Recovery'
+                          : 'Already signed up earlier? Restore with your Email'}
+                      </button>
+
+                      {showEmailRestore && (
+                        <div className="pt-1.5 space-y-2 border-t border-[#FECDD3]">
+                          <p className="text-[11.5px] text-gray-600 leading-snug">
+                            Enter your signup email address to locate your backed-up wallet, then enter your 4-digit PIN.
+                          </p>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="email"
+                              value={restoreEmail}
+                              onChange={(e) => setRestoreEmail(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void handleRestoreByEmail();
+                                }
+                              }}
+                              placeholder="you@example.com"
+                              className="flex-1 h-10 px-3 rounded-lg bg-white border border-gray-200 text-xs text-[#1A1D23] outline-none focus:ring-2 focus:ring-[#BA7E44]"
+                            />
+                            <button
+                              type="button"
+                              disabled={restoringByEmail || !restoreEmail.trim()}
+                              onClick={() => void handleRestoreByEmail()}
+                              className="h-10 px-3.5 rounded-lg bg-[#BA7E44] hover:bg-[#9C6230] disabled:opacity-50 text-white text-xs font-semibold shrink-0"
+                            >
+                              {restoringByEmail ? 'Finding...' : 'Restore'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
               )}
@@ -803,6 +948,27 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
                   <span className="font-semibold text-[#1A1D23]">{forgotMaskedEmail}</span>.
                 </p>
               </div>
+
+              {forgotDevOtp && (
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-[#FAF7F2] border border-[#EBDDC9] px-3.5 py-2.5">
+                  <div className="text-xs font-semibold text-[#78350F]">
+                    6-Digit Recovery Code:{' '}
+                    <span className="font-mono-tabular font-bold tracking-widest text-[#1A1D23]">
+                      {forgotDevOtp}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotOtp(forgotDevOtp);
+                      setLoginError('');
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-[#BA7E44] text-white text-[11px] font-bold hover:bg-[#9C6230] transition-colors"
+                  >
+                    Tap to fill
+                  </button>
+                </div>
+              )}
 
               <input
                 type="text"
@@ -1002,10 +1168,12 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
             </div>
             <div className="bg-[#FAF7F2] px-5 py-3 flex items-center justify-between gap-2">
               <span className="text-[12px] font-medium text-[#9C6230]">
-                Fund from any bank &amp; transfer to any bank
+                {createdAccount.virtualAccount
+                  ? 'Fund from any bank & transfer to any bank'
+                  : 'Send & receive in E&M Pay · Buy airtime & data'}
               </span>
               <span className="text-[13px] font-bold text-[#BA7E44] shrink-0">
-                Verified Account
+                {createdAccount.virtualAccount ? 'Verified Account' : 'Tier 1 Active'}
               </span>
             </div>
           </div>
@@ -1102,11 +1270,19 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
                 <input
                   type="tel"
                   inputMode="numeric"
-                  maxLength={11}
+                  maxLength={16}
                   required
                   value={signupPhone}
                   onChange={(e) => {
-                    setSignupPhone(e.target.value.replace(/\D/g, ''));
+                    let clean = e.target.value.replace(/\D/g, '');
+                    if (clean.startsWith('2340') && clean.length >= 14) {
+                      clean = clean.slice(4, 14);
+                    } else if (clean.startsWith('234') && clean.length >= 13) {
+                      clean = clean.slice(3, 13);
+                    } else if (clean.length > 11) {
+                      clean = clean.slice(0, 11);
+                    }
+                    setSignupPhone(clean);
                     setSignupError('');
                   }}
                   placeholder="08012345678"
@@ -1235,7 +1411,12 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
                 <span className="font-bold text-[#1A1D23]">{signupEmail.trim()}</span>.
                 Please open your Gmail or Mail app and tap the verification link inside.
               </p>
+              <div className="mt-2.5 p-2.5 rounded-xl bg-amber-50/80 border border-amber-200/60 text-[11px] text-amber-900 leading-normal">
+                📌 <strong>Can't see it in Primary?</strong> Please check your <strong>Spam / Junk folder</strong> or <strong>Promotions tab</strong> (sender: <code className="font-mono text-[10px]">noreply@epay-a4056.firebaseapp.com</code>).
+              </div>
             </div>
+
+
 
             {/* Waiting / auto-detection indicator */}
             <div className="rounded-2xl bg-[#FAF7F2] border border-[#BA7E44]/25 p-3.5 flex items-center gap-3">
@@ -1321,103 +1502,124 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
         {signupStep === 'details' && (
           <form onSubmit={handleCompleteRegistration} className="mt-5 space-y-3.5">
             <div>
-              <h1 className="text-[22px] font-bold text-[#1A1D23]">BVN &amp; Security PIN</h1>
+              <h1 className="text-[22px] font-bold text-[#1A1D23]">Profile &amp; Security PIN</h1>
               <p className="mt-0.5 text-xs text-gray-500">
-                Verify your real BVN via Flutterwave for your bank account number and set your 4-digit PIN.
+                Set your 4-digit PIN and optionally verify your BVN or NIN for a dedicated bank funding number.
               </p>
             </div>
 
-            {/* Identity Verification (BVN or NIN) + Live Flutterwave BVN Detection */}
+            {/* Identity Verification (Optional BVN / NIN or Start on Tier 1) */}
             <div className="rounded-2xl bg-[#FAF7F2] border border-[#BA7E44]/25 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[#1A1D23]">
-                  Identity Verification ({idType.toUpperCase()}) *
+                  Identity Verification ({skipKyc ? 'Tier 1 Later' : `${idType.toUpperCase()} Optional`})
                 </span>
-                <div className="inline-flex rounded-lg bg-white p-0.5 border border-gray-200">
-                  {(['bvn', 'nin'] as const).map((type) => (
-                    <button
-                      key={type}
-                      type="button"
-                      onClick={() => {
-                        setIdType(type);
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSkipKyc((v) => !v);
+                    setSignupError('');
+                  }}
+                  className="text-[11.5px] font-semibold text-[#BA7E44] hover:underline"
+                >
+                  {skipKyc ? 'Verify BVN / NIN Now' : 'Skip for now (Tier 1)'}
+                </button>
+              </div>
+
+              {skipKyc ? (
+                <p className="text-[11.5px] text-gray-600 leading-snug">
+                  You will start on <strong>Tier 1</strong> (₦50,000 daily transfer limit, airtime, data &amp; E&amp;M Pay transfers). You can verify BVN or NIN anytime inside Profile to unlock your funding bank account number.
+                </p>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-gray-500">
+                      Leave blank to start on Tier 1, or enter 11 digits:
+                    </span>
+                    <div className="inline-flex rounded-lg bg-white p-0.5 border border-gray-200 shrink-0">
+                      {(['bvn', 'nin'] as const).map((type) => (
+                        <button
+                          key={type}
+                          type="button"
+                          onClick={() => {
+                            setIdType(type);
+                            setSignupError('');
+                            setBvnDetectionNote('');
+                            setBvnDetectedSuccess(false);
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold uppercase transition-colors ${
+                            idType === type
+                              ? 'bg-[#BA7E44] text-white'
+                              : 'text-gray-600 hover:text-[#1A1D23]'
+                          }`}
+                        >
+                          {type}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={11}
+                      value={idNumber}
+                      onChange={(e) => {
+                        setIdNumber(e.target.value.replace(/\D/g, '').slice(0, 11));
                         setSignupError('');
                         setBvnDetectionNote('');
                         setBvnDetectedSuccess(false);
                       }}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold uppercase transition-colors ${
-                        idType === type
-                          ? 'bg-[#BA7E44] text-white'
-                          : 'text-gray-600 hover:text-[#1A1D23]'
+                      placeholder={`Enter 11-digit ${idType.toUpperCase()} (optional)`}
+                      className="flex-1 h-11 px-3.5 rounded-xl bg-white border border-gray-200 text-sm font-mono-tabular text-[#1A1D23] outline-none focus:ring-2 focus:ring-[#BA7E44]"
+                    />
+                    {idType === 'bvn' && (
+                      <button
+                        type="button"
+                        disabled={detectingBvn || idNumber.replace(/\D/g, '').length !== 11}
+                        onClick={() => void handleDetectBvn()}
+                        className="h-11 px-3 rounded-xl bg-[#BA7E44] hover:bg-[#9C6230] disabled:bg-[#EBDDC9] disabled:text-gray-500 text-white text-xs font-semibold shrink-0 inline-flex items-center gap-1"
+                      >
+                        {detectingBvn ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                        )}
+                        Detect
+                      </button>
+                    )}
+                  </div>
+
+                  {bvnDetectionNote && (
+                    <div
+                      className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium ${
+                        bvnDetectedSuccess
+                          ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                          : 'bg-amber-50 text-amber-800 border border-amber-200'
                       }`}
                     >
-                      {type}
-                    </button>
-                  ))}
-                </div>
-              </div>
+                      {bvnDetectionNote}
+                    </div>
+                  )}
 
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={11}
-                  required
-                  value={idNumber}
-                  onChange={(e) => {
-                    setIdNumber(e.target.value.replace(/\D/g, '').slice(0, 11));
-                    setSignupError('');
-                    setBvnDetectionNote('');
-                    setBvnDetectedSuccess(false);
-                  }}
-                  placeholder={`Enter 11-digit ${idType.toUpperCase()}`}
-                  className="flex-1 h-11 px-3.5 rounded-xl bg-white border border-gray-200 text-sm font-mono-tabular text-[#1A1D23] outline-none focus:ring-2 focus:ring-[#BA7E44]"
-                />
-                {idType === 'bvn' && (
-                  <button
-                    type="button"
-                    disabled={detectingBvn || idNumber.replace(/\D/g, '').length !== 11}
-                    onClick={() => void handleDetectBvn()}
-                    className="h-11 px-3 rounded-xl bg-[#BA7E44] hover:bg-[#9C6230] disabled:bg-[#EBDDC9] disabled:text-gray-500 text-white text-xs font-semibold shrink-0 inline-flex items-center gap-1"
-                  >
-                    {detectingBvn ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                    )}
-                    Detect
-                  </button>
-                )}
-              </div>
-
-              {bvnDetectionNote && (
-                <div
-                  className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium ${
-                    bvnDetectedSuccess
-                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                      : 'bg-amber-50 text-amber-800 border border-amber-200'
-                  }`}
-                >
-                  {bvnDetectionNote}
-                </div>
+                  {idNumber.replace(/\D/g, '').length === 11 && (
+                    <div className="pt-2 border-t border-gray-200">
+                      <label className="flex items-start gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={consentAccepted}
+                          onChange={(e) => setConsentAccepted(e.target.checked)}
+                          className="mt-0.5 w-4 h-4 rounded text-[#BA7E44] accent-[#BA7E44]"
+                        />
+                        <span className="text-[11px] text-[#4A3525] leading-relaxed select-none">
+                          <strong>NDPR Consent:</strong> I authorize E&amp;M PAY and Flutterwave to verify my identity via NIBSS/NIMC for KYC compliance.
+                        </span>
+                      </label>
+                    </div>
+                  )}
+                </>
               )}
-
-              <p className="text-[11px] text-gray-500 leading-snug">
-                Verified via Flutterwave to issue your permanent Nigerian funding account number.
-              </p>
-
-              <div className="pt-2 border-t border-gray-200">
-                <label className="flex items-start gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={consentAccepted}
-                    onChange={(e) => setConsentAccepted(e.target.checked)}
-                    className="mt-0.5 w-4 h-4 rounded text-[#BA7E44] accent-[#BA7E44]"
-                  />
-                  <span className="text-[11px] text-[#4A3525] leading-relaxed select-none">
-                    <strong>NDPR Consent:</strong> I authorize E&amp;M PAY and Flutterwave to verify my identity via NIBSS/NIMC for KYC compliance.
-                  </span>
-                </label>
-              </div>
             </div>
 
             <div>
@@ -1513,10 +1715,17 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
 
             <button
               type="submit"
-              disabled={loading || !consentAccepted}
+              disabled={
+                loading ||
+                (!skipKyc && idNumber.replace(/\D/g, '').length === 11 && !consentAccepted)
+              }
               className="mt-2 w-full h-[50px] rounded-full bg-[#BA7E44] hover:bg-[#9C6230] disabled:opacity-50 text-white text-[15px] font-semibold shadow-[0_6px_16px_rgba(186,126,68,0.24)] transition-all"
             >
-              {loading ? 'Creating & Verifying Account...' : 'Create Account & Get Bank No.'}
+              {loading
+                ? 'Creating Account...'
+                : !skipKyc && idNumber.replace(/\D/g, '').length === 11
+                ? 'Create Account & Get Bank No.'
+                : 'Create Tier 1 Account'}
             </button>
           </form>
         )}

@@ -1,9 +1,9 @@
-# Security Specification: OPay Banking Firestore Rules
+# Security Specification: E&M Pay Banking Firestore Rules
 
 ## 1. Data Invariants
 1. **Strict Ownership**: Every document under `/users/{userId}` and its subcollections (`private`, `transactions`, `savingsGoals`, `cards`, `notifications`) MUST belong exclusively to the authenticated, email-verified user whose `request.auth.uid == userId` and `data.ownerId == request.auth.uid`.
-2. **PII Isolation**: Sensitive fields (`fullName`, `phone`, `accountNumber`, `email`, `pin`, `bvnVerified`, `ninVerified`) live strictly under `/users/{userId}/private/{docId}` (`docId == 'info'`) and are readable/writable only by the verified owner.
-3. **Immutable Audit Trail**: Transactions are append-only (`allow update, delete: if false;`) and terminal status cannot be tampered with once created.
+2. **PII Isolation**: Sensitive fields (`fullName`, `phone`, `normalizedPhone`, `accountNumber`, `email`, `pinHash`, `deviceSecretHash`, `bvnVerified`, `ninVerified`, `virtualAccountNumber`, `kycTier`) live strictly under `/users/{userId}/private/{docId}` (`docId == 'info'`) and are readable/writable only by the verified owner.
+3. **Immutable Audit Trail**: Transactions are append-only (`allow delete: if false;`), immutable once terminal (`Successful`, `Failed`, `Reversed`), and only allow `Pending` -> terminal status/note reconciliation without modifying `amount`, `reference`, `type`, `ownerId`, or `createdAt`.
 4. **Master Gate**: Subcollection reads/writes require the parent `/users/{userId}` wallet document to exist (except during initial onboarding batch creation using `existsAfter`) and match `ownerId == request.auth.uid`.
 5. **Server Timestamps & Bounded Fields**: Every `createdAt` / `updatedAt` field MUST equal `request.time`, and every string field enforces explicit `.size()` boundaries.
 

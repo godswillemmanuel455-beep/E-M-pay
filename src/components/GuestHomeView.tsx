@@ -27,7 +27,7 @@ export const GuestHomeView: React.FC<GuestHomeViewProps> = ({
 }) => {
   const primaryActions = [
     { label: 'To E&M Pay', icon: MessageSquareText },
-    { label: 'To Bank', icon: Landmark },
+    { label: 'To Other App', icon: Landmark },
     { label: 'Save', icon: PiggyBank },
     { label: 'Loan', icon: Coins },
   ];

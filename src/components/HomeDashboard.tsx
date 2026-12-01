@@ -11,6 +11,7 @@ import {
   Gamepad2,
   Gift,
   Headset,
+  Hexagon,
   Landmark,
   LayoutGrid,
   Lock,
@@ -21,6 +22,7 @@ import {
   QrCode,
   RefreshCw,
   ShieldCheck,
+  ShoppingBag,
   Smartphone,
   Sparkles,
   Store,
@@ -28,7 +30,7 @@ import {
   Wifi,
 } from 'lucide-react';
 import { formatNaira } from '../data/initialState';
-import type { ModalType, NavTab, Transaction, UserProfile } from '../types/banking';
+import type { LiveAppSettings, ModalType, NavTab, Transaction, UserProfile } from '../types/banking';
 
 interface HomeDashboardProps {
   profile: UserProfile;
@@ -36,6 +38,8 @@ interface HomeDashboardProps {
   earnedToday: number;
   businessSalesToday: number;
   activeLoanBalance?: number;
+  frozen?: boolean;
+  liveAppSettings?: LiveAppSettings | null;
   hideBalance: boolean;
   onToggleHideBalance: () => void;
   latestTransaction: Transaction | undefined;
@@ -50,6 +54,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   balance,
   earnedToday,
   businessSalesToday,
+  frozen = false,
+  liveAppSettings = null,
   hideBalance,
   onToggleHideBalance,
   latestTransaction,
@@ -74,8 +80,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     },
     {
       badge: '⚡ Instant Airtime & Data VTU',
-      title: 'VTU Airtime & Data Cashback',
-      desc: 'Top up MTN, Airtel, Glo, and 9mobile instantly with guaranteed 1% instant cashback rewards credited straight to your balance.',
+      title: 'Instant Airtime & Data Top-Up',
+      desc: 'Recharge MTN, Airtel, Glo, and 9mobile numbers directly from your wallet with live confirmation and digital receipts.',
       actionLabel: 'Buy Airtime / Data',
       actionModal: { kind: 'bills', service: 'airtime' } as ModalType,
       bg: 'from-[#1B2A4A] via-[#1E3A8A] to-[#3B82F6]',
@@ -87,6 +93,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       actionLabel: 'Security Center',
       actionModal: { kind: 'security' } as ModalType,
       bg: 'from-[#064E3B] via-[#047857] to-[#10B981]',
+    },
+    {
+      badge: '🛍️ Anti-Scam Verified Stores',
+      title: 'Verified Marketplace · Pay on Delivery',
+      desc: 'Explore Admin-approved stores, share live GPS delivery location like WhatsApp, and pay from balance only after your item arrives.',
+      actionLabel: 'Explore Market',
+      actionModal: { kind: 'marketplace', initialTab: 'explore' } as ModalType,
+      bg: 'from-[#1F2937] via-[#78350F] to-[#BA7E44]',
     },
     {
       badge: '💸 Instant NIP Clearing',
@@ -101,11 +115,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   useEffect(() => {
     const timer = window.setInterval(() => {
       setBannerIndex((prev) => (prev + 1) % banners.length);
-    }, 3000);
+    }, 6000);
     return () => window.clearInterval(timer);
-  }, [banners.length]);
-
-  const handleTouchStart = (e: React.TouchEvent) => {
+  }, [banners.length]);  const handleTouchStart = (e: React.TouchEvent) => {
     if (isRefreshing) return;
     const scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
     if (scrollTop <= 5) {
@@ -162,7 +174,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       onClick: () => onOpenModal({ kind: 'transfer', mode: 'opay' }),
     },
     {
-      label: 'To Bank',
+      label: 'To Other App',
       icon: Landmark,
       onClick: () => onOpenModal({ kind: 'transfer', mode: 'bank' }),
     },
@@ -180,12 +192,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
   const serviceGrid = [
     {
-      label: 'Airtime',
+      label: 'Airtime Recharge',
+      shortLabel: 'Airtime',
       icon: Smartphone,
       onClick: () => onOpenModal({ kind: 'bills', service: 'airtime' }),
     },
     {
-      label: 'Data',
+      label: 'Buy Data',
+      shortLabel: 'Data',
       icon: Wifi,
       onClick: () => onOpenModal({ kind: 'bills', service: 'data' }),
     },
@@ -330,10 +344,60 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               </span>
             )}
           </button>
+
         </div>
       </header>
 
       {/* Responsive Dashboard Grid */}
+      <div className="px-4 lg:px-0 space-y-3 mb-3">
+        {frozen && (
+          <div className="rounded-2xl bg-[#FFF1F2] border border-[#FECDD3] px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 text-[#991B1B] shadow-2xs">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Lock className="w-5 h-5 text-[#E11D48] shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="text-[13px] font-bold">Account Temporarily Frozen</div>
+                <p className="text-[11.5px] text-[#881337] leading-snug mt-0.5">
+                  Outbound transfers and bill payments are paused by an administrator. Contact Customer Service at{' '}
+                  <strong>support@fastdlexpress.com</strong> for immediate review.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onOpenModal({
+                  kind: 'assistant',
+                  topic: 'My FastDL Bank account is frozen and I need review assistance.',
+                })
+              }
+              className="px-3.5 h-8 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-white text-[11.5px] font-bold shrink-0"
+            >
+              Contact Support
+            </button>
+          </div>
+        )}
+
+        {liveAppSettings &&
+          (liveAppSettings.depositsEnabled === false ||
+            liveAppSettings.emPayTransfersEnabled === false ||
+            liveAppSettings.bankTransfersEnabled === false) && (
+            <div className="rounded-2xl bg-[#FFFBEB] border border-[#FDE68A] px-4 py-2.5 flex items-start gap-2.5 text-[#92400E] text-[12px]">
+              <AlertCircle className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" />
+              <div>
+                <span className="font-bold">Live Service Notice: </span>
+                {[
+                  liveAppSettings.depositsEnabled === false ? 'Wallet deposits' : null,
+                  liveAppSettings.emPayTransfersEnabled === false ? 'E&M P2P transfers' : null,
+                  liveAppSettings.bankTransfersEnabled === false ? 'Other bank payouts' : null,
+                ]
+                  .filter(Boolean)
+                  .join(', ')}{' '}
+                temporarily paused by Admin maintenance.
+              </div>
+            </div>
+          )}
+      </div>
+
       <div className="px-4 lg:px-0 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-4 items-start">
         {/* Left Column */}
         <div className="lg:col-span-7 flex flex-col gap-3">
@@ -390,43 +454,65 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             </div>
 
             {/* Attached Latest Transaction Strip */}
-            <div className="bg-[#F5EBDD] px-4 py-2.5 flex items-center justify-between gap-2 border-t border-[#F0E5D8]">
-              <button
-                type="button"
-                onClick={() =>
-                  latestTransaction
-                    ? onOpenModal({ kind: 'receipt', transaction: latestTransaction })
-                    : onOpenModal({ kind: 'transactions' })
-                }
-                className="flex items-center gap-2 min-w-0 text-left hover:opacity-80 transition-opacity"
-              >
-                {latestTransaction?.status === 'Pending' ? (
-                  <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-                ) : latestTransaction?.status === 'Reversed' ? (
-                  <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
-                ) : (
-                  <CheckCircle2 className="w-4 h-4 text-[#BA7E44] shrink-0" />
-                )}
-                <span className="text-[12.5px] font-medium text-[#1A1D23] truncate">
-                  {latestTransaction ? latestTransaction.title : 'No transactions yet'}
-                </span>
-                {latestTransaction && (
-                  <span className="text-[12.5px] font-bold text-[#1A1D23] tabular-nums whitespace-nowrap shrink-0">
-                    {latestTransaction.type === 'debit' ? '-' : '+'}
-                    {formatNaira(latestTransaction.amount)}
+            {profile.preferences?.showRecentTransactions !== false && (
+              <div className="bg-[#F5EBDD] px-4 py-2.5 flex items-center justify-between gap-2 border-t border-[#F0E5D8]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    latestTransaction
+                      ? onOpenModal({ kind: 'receipt', transaction: latestTransaction })
+                      : onOpenModal({ kind: 'transactions' })
+                  }
+                  className="flex items-center gap-2 min-w-0 text-left hover:opacity-80 transition-opacity"
+                >
+                  {latestTransaction?.status === 'Initiated' ||
+                  latestTransaction?.status === 'Processing' ||
+                  latestTransaction?.status === 'Pending' ||
+                  latestTransaction?.status === 'To be paid' ? (
+                    <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                  ) : latestTransaction?.status === 'Failed' ? (
+                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                  ) : latestTransaction?.status === 'Reversed' ? (
+                    <AlertCircle className="w-4 h-4 text-[#6D28D9] shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4 text-[#BA7E44] shrink-0" />
+                  )}
+                  <span className="text-[12.5px] font-medium text-[#1A1D23] truncate">
+                    {latestTransaction ? latestTransaction.title : 'No transactions yet'}
                   </span>
-                )}
-              </button>
+                  {latestTransaction && latestTransaction.status !== 'Successful' && (
+                    <span
+                      className={`px-1.5 py-[1px] rounded text-[10px] font-semibold shrink-0 ${
+                        latestTransaction.status === 'Failed'
+                          ? 'bg-[#FFE4E6] text-[#BE123C]'
+                          : latestTransaction.status === 'Reversed'
+                          ? 'bg-[#EDE9FE] text-[#6D28D9]'
+                          : 'bg-[#FEF3C7] text-[#B45309]'
+                      }`}
+                    >
+                      {latestTransaction.status === 'Pending'
+                        ? 'Processing'
+                        : latestTransaction.status}
+                    </span>
+                  )}
+                  {latestTransaction && (
+                    <span className="text-[12.5px] font-bold text-[#1A1D23] tabular-nums whitespace-nowrap shrink-0">
+                      {latestTransaction.type === 'debit' ? '-' : '+'}
+                      {formatNaira(latestTransaction.amount)}
+                    </span>
+                  )}
+                </button>
 
-              <button
-                type="button"
-                onClick={() => onOpenModal({ kind: 'transactions' })}
-                className="inline-flex items-center gap-0.5 text-[12.5px] font-semibold text-[#BA7E44] hover:text-[#9C6230] whitespace-nowrap shrink-0 transition-colors"
-              >
-                Transactions
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenModal({ kind: 'transactions' })}
+                  className="inline-flex items-center gap-0.5 text-[12.5px] font-semibold text-[#BA7E44] hover:text-[#9C6230] whitespace-nowrap shrink-0 transition-colors"
+                >
+                  Transactions
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
           </section>
 
           {/* Business Service Bar */}
@@ -449,30 +535,74 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <ChevronRight className="w-4 h-4 text-gray-400 shrink-0" />
           </button>
 
+          {/* Verified Marketplace Card (Delivery Before Payment + Live GPS Location) */}
+          <div className="w-full rounded-[20px] bg-gradient-to-r from-[#2D1B0E] to-[#7A4B22] text-white p-4 shadow-[0_4px_14px_rgba(156,98,48,0.18)] flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => onOpenModal({ kind: 'marketplace', initialTab: 'explore' })}
+              className="flex items-center gap-3 min-w-0 flex-1 text-left"
+            >
+              <span className="w-11 h-11 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
+                <ShoppingBag className="w-5 h-5 text-white" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[14px] font-extrabold text-white truncate">
+                    Verified Marketplace
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-300/30 text-emerald-200 text-[10px] font-bold whitespace-nowrap">
+                    Pay on Delivery
+                  </span>
+                </div>
+                <p className="text-[11.5px] text-white/80 truncate mt-0.5">
+                  Admin-verified stores · Live GPS delivery tracking · Balance checkout
+                </p>
+              </div>
+            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => onOpenModal({ kind: 'marketplace', initialTab: 'sell' })}
+                className="px-3 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold whitespace-nowrap transition-colors"
+              >
+                Sell
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenModal({ kind: 'marketplace', initialTab: 'explore' })}
+                className="px-3.5 h-8 rounded-full bg-white hover:bg-white/90 text-[#1A1D23] text-[11px] font-extrabold whitespace-nowrap transition-colors"
+              >
+                Explore
+              </button>
+            </div>
+          </div>
+
           {/* 4 Primary Quick Actions Card */}
-          <section
-            aria-label="Quick Actions"
-            className="bg-white rounded-[20px] px-3 py-4 shadow-[0_1px_4px_rgba(15,23,42,0.04)] grid grid-cols-4 gap-2 border border-gray-100"
-          >
-            {primaryActions.map((action) => {
-              const Icon = action.icon;
-              return (
-                <button
-                  key={action.label}
-                  type="button"
-                  onClick={action.onClick}
-                  className="flex flex-col items-center justify-center gap-2 min-h-[44px] py-1.5 rounded-xl hover:bg-[#F5EBDD]/50 active:scale-[0.97] transition-all group"
-                >
-                  <span className="w-12 h-12 rounded-[16px] bg-[#F5EBDD] group-hover:bg-[#EBDDC9] flex items-center justify-center transition-colors">
-                    <Icon className="w-[22px] h-[22px] text-[#BA7E44] stroke-[2]" />
-                  </span>
-                  <span className="text-[13px] font-semibold text-[#1A1D23] whitespace-nowrap">
-                    {action.label}
-                  </span>
-                </button>
-              );
-            })}
-          </section>
+          {profile.preferences?.showQuickActions !== false && (
+            <section
+              aria-label="Quick Actions"
+              className="bg-white rounded-[20px] px-3 py-4 shadow-[0_1px_4px_rgba(15,23,42,0.04)] grid grid-cols-4 gap-2 border border-gray-100"
+            >
+              {primaryActions.map((action) => {
+                const Icon = action.icon;
+                return (
+                  <button
+                    key={action.label}
+                    type="button"
+                    onClick={action.onClick}
+                    className="flex flex-col items-center justify-center gap-2 min-h-[44px] py-1.5 rounded-xl hover:bg-[#F5EBDD]/50 active:scale-[0.97] transition-all group"
+                  >
+                    <span className="w-12 h-12 rounded-[16px] bg-[#F5EBDD] group-hover:bg-[#EBDDC9] flex items-center justify-center transition-colors">
+                      <Icon className="w-[22px] h-[22px] text-[#BA7E44] stroke-[2]" />
+                    </span>
+                    <span className="text-[13px] font-semibold text-[#1A1D23] whitespace-nowrap">
+                      {action.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </section>
+          )}
 
           {/* Email Alert Banner */}
           <section className="relative bg-white rounded-[20px] px-4 py-4 shadow-[0_1px_4px_rgba(15,23,42,0.04)] flex items-center justify-between gap-3 border border-gray-100">
@@ -512,6 +642,48 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
         {/* Right Column */}
         <div className="lg:col-span-5 flex flex-col gap-3.5">
+          {/* Featured Airtime Recharge & Buy Data Service Cards */}
+          <section
+            aria-label="Telecom Services"
+            className="grid grid-cols-2 gap-3"
+          >
+            <button
+              type="button"
+              onClick={() => onOpenModal({ kind: 'bills', service: 'airtime' })}
+              className="bg-white rounded-[20px] p-3.5 shadow-[0_1px_4px_rgba(15,23,42,0.04)] hover:shadow-[0_3px_12px_rgba(186,126,68,0.12)] active:scale-[0.98] transition-all border border-gray-100 flex items-center gap-3 text-left group"
+            >
+              <span className="w-11 h-11 rounded-[15px] bg-[#F5EBDD] group-hover:bg-[#EBDDC9] flex items-center justify-center shrink-0 transition-colors">
+                <Smartphone className="w-5 h-5 text-[#9C6230] stroke-[2.1]" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-[13.5px] font-bold text-[#1A1D23] truncate group-hover:text-[#9C6230] transition-colors">
+                  Airtime Recharge
+                </div>
+                <div className="text-[11px] text-gray-500 truncate mt-0.5">
+                  MTN, Airtel, Glo &amp; 9mobile
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenModal({ kind: 'bills', service: 'data' })}
+              className="bg-white rounded-[20px] p-3.5 shadow-[0_1px_4px_rgba(15,23,42,0.04)] hover:shadow-[0_3px_12px_rgba(186,126,68,0.12)] active:scale-[0.98] transition-all border border-gray-100 flex items-center gap-3 text-left group"
+            >
+              <span className="w-11 h-11 rounded-[15px] bg-[#F5EBDD] group-hover:bg-[#EBDDC9] flex items-center justify-center shrink-0 transition-colors">
+                <Wifi className="w-5 h-5 text-[#9C6230] stroke-[2.1]" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-[13.5px] font-bold text-[#1A1D23] truncate group-hover:text-[#9C6230] transition-colors">
+                  Buy Data
+                </div>
+                <div className="text-[11px] text-gray-500 truncate mt-0.5">
+                  Daily, Weekly &amp; Monthly
+                </div>
+              </div>
+            </button>
+          </section>
+
           {/* 8-Item Services Grid Card */}
           <section
             aria-label="Bills and Financial Services"
@@ -519,18 +691,21 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           >
             {serviceGrid.map((service) => {
               const Icon = service.icon;
+              const displayLabel =
+                'shortLabel' in service && service.shortLabel ? service.shortLabel : service.label;
               return (
                 <button
                   key={service.label}
                   type="button"
                   onClick={service.onClick}
+                  aria-label={service.label}
                   className="flex flex-col items-center justify-center gap-1.5 min-h-[44px] py-1 rounded-xl hover:bg-[#F5EBDD]/50 active:scale-[0.97] transition-all group"
                 >
                   <span className="w-11 h-11 rounded-full bg-[#F5EBDD] group-hover:bg-[#EBDDC9] flex items-center justify-center transition-colors">
                     <Icon className="w-[20px] h-[20px] text-[#BA7E44] stroke-[2]" />
                   </span>
                   <span className="text-[12px] font-semibold text-[#1A1D23] whitespace-nowrap">
-                    {service.label}
+                    {displayLabel}
                   </span>
                 </button>
               );
@@ -597,8 +772,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               </div>
             </div>
           </section>
-
-          {/* Welcome to E&M Pay Digital Banking Banner */}
           <div className="w-full rounded-[20px] p-4 bg-white shadow-[0_1px_4px_rgba(15,23,42,0.04)] border border-gray-100 flex items-center justify-between gap-3 text-left">
             <div className="flex items-center gap-3 min-w-0">
               <span className="w-10 h-10 rounded-2xl bg-[#F5EBDD] flex items-center justify-center shrink-0">

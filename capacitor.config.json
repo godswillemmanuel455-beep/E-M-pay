@@ -1,0 +1,9 @@
+{
+  "appId": "com.fastdl.bank.app",
+  "appName": "FastDL Bank",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "android": {
+    "webContentsDebuggingEnabled": true
+  }
+}

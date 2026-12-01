@@ -58,11 +58,12 @@ type TypeFilter = (typeof TYPE_OPTIONS)[number];
 
 const STATUS_OPTIONS = [
   'All Status',
+  'Initiated',
+  'Processing',
   'Successful',
-  'Pending',
   'Failed',
-  'To be paid',
   'Reversed',
+  'To be paid',
 ] as const;
 
 type StatusFilter = (typeof STATUS_OPTIONS)[number];
@@ -206,7 +207,13 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({
   const filteredTransactions = useMemo(() => {
     return transactions.filter((tx) => {
       if (!matchesTypeFilter(tx, selectedType)) return false;
-      if (selectedStatus !== 'All Status' && tx.status !== selectedStatus) return false;
+      if (selectedStatus !== 'All Status') {
+        if (selectedStatus === 'Processing') {
+          if (tx.status !== 'Processing' && tx.status !== 'Pending') return false;
+        } else if (tx.status !== selectedStatus) {
+          return false;
+        }
+      }
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         if (
@@ -225,8 +232,12 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({
     let incoming = 0;
     let outgoing = 0;
     for (const tx of filteredTransactions) {
-      if (tx.type === 'credit') incoming += tx.amount;
-      else outgoing += tx.amount;
+      if (tx.status === 'Failed') continue;
+      if (tx.type === 'credit') {
+        incoming += tx.amount;
+      } else {
+        outgoing += tx.amount;
+      }
     }
     return { totalIn: incoming, totalOut: outgoing };
   }, [filteredTransactions]);
@@ -436,6 +447,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({
               <div className="max-w-2xl mx-auto flex flex-wrap gap-2.5">
                 {STATUS_OPTIONS.map((status) => {
                   const active = selectedStatus === status;
+                  const label = status;
                   return (
                     <button
                       key={status}
@@ -450,7 +462,7 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({
                           : 'bg-[#F7F8FA] text-[#374151] hover:bg-[#EFF2F5]'
                       }`}
                     >
-                      {status}
+                      {label}
                     </button>
                   );
                 })}
@@ -542,10 +554,17 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({
                   const isCredit = tx.type === 'credit';
                   const statusTone =
                     tx.status === 'Successful'
-                      ? 'bg-[#F5EBDD] text-[#BA7E44]'
-                      : tx.status === 'Pending' || tx.status === 'To be paid'
-                      ? 'bg-[#FEF3C7] text-[#D97706]'
-                      : 'bg-[#FFE4E6] text-[#E11D48]';
+                      ? 'bg-[#F5EBDD] text-[#9C6230]'
+                      : tx.status === 'Initiated' ||
+                        tx.status === 'Processing' ||
+                        tx.status === 'Pending' ||
+                        tx.status === 'To be paid'
+                      ? 'bg-[#FEF3C7] text-[#B45309]'
+                      : tx.status === 'Reversed'
+                      ? 'bg-[#EDE9FE] text-[#6D28D9]'
+                      : 'bg-[#FFE4E6] text-[#BE123C]';
+                  const statusLabel =
+                    tx.status === 'Pending' ? 'Processing' : tx.status;
 
                   return (
                     <button
@@ -576,9 +595,9 @@ export const TransactionsPage: React.FC<TransactionsPageProps> = ({
                           {formatNaira(tx.amount)}
                         </div>
                         <span
-                          className={`mt-1 inline-block px-1.5 py-[1px] rounded-[4px] text-[10.5px] font-medium leading-tight ${statusTone}`}
+                          className={`mt-1 inline-block px-1.5 py-[1px] rounded-[4px] text-[10.5px] font-semibold leading-tight ${statusTone}`}
                         >
-                          {tx.status}
+                          {statusLabel}
                         </span>
                       </div>
                     </button>

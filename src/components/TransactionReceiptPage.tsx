@@ -38,7 +38,7 @@ interface TransactionReceiptPageProps {
   onReportIssue: (transaction: Transaction) => void;
   onTransferAgain: (transaction: Transaction) => void;
   onViewRecords: () => void;
-  onRefreshStatus?: (transaction: Transaction) => Promise<void>;
+  onRefreshStatus?: (transaction: Transaction) => Promise<unknown>;
 }
 
 function getCategoryLabel(tx: Transaction): string {
@@ -108,7 +108,16 @@ export const TransactionReceiptPage: React.FC<TransactionReceiptPageProps> = ({
     : transaction.bankName;
 
   const isSuccess = transaction.status === 'Successful';
-  const isPending = transaction.status === 'Pending' || transaction.status === 'To be paid';
+  const isInitiated = transaction.status === 'Initiated';
+  const isPending =
+    transaction.status === 'Initiated' ||
+    transaction.status === 'Processing' ||
+    transaction.status === 'Pending' ||
+    transaction.status === 'To be paid';
+  const isFailed = transaction.status === 'Failed';
+  const isReversed = transaction.status === 'Reversed';
+  const displayStatus =
+    transaction.status === 'Pending' ? 'Processing' : transaction.status;
 
   useEffect(() => {
     if (!isPending || !onRefreshStatus) return;
@@ -126,7 +135,7 @@ export const TransactionReceiptPage: React.FC<TransactionReceiptPageProps> = ({
 
   const shareSummaryText = `FastDL Bank Transaction Receipt\nAmount: ${formatNaira(
     transaction.amount
-  )}\nStatus: ${transaction.status}\nTo: ${parties.recipientName} (${
+  )}\nStatus: ${displayStatus}\nTo: ${parties.recipientName} (${
     parties.recipientSub
   })\nRef: ${transaction.reference}\nDate: ${transaction.timestamp}`;
 
@@ -138,7 +147,7 @@ export const TransactionReceiptPage: React.FC<TransactionReceiptPageProps> = ({
         profile,
         themeId
       );
-      const filename = `em-pay-receipt-${transaction.reference}.png`;
+      const filename = `fastdl-receipt-${transaction.reference}.png`;
       const file = new File([blob], filename, { type: 'image/png' });
 
       if (
@@ -149,7 +158,7 @@ export const TransactionReceiptPage: React.FC<TransactionReceiptPageProps> = ({
         try {
           await navigator.share({
             files: [file],
-            title: 'E&M Pay Transaction Receipt',
+            title: 'FastDL Bank Transaction Receipt',
             text: shareSummaryText,
           });
           return;
@@ -175,7 +184,7 @@ export const TransactionReceiptPage: React.FC<TransactionReceiptPageProps> = ({
     setBusyMode('pdf');
     try {
       const blob = generateReceiptPdfBlob(transaction, profile, themeId);
-      const filename = `em-pay-receipt-${transaction.reference}.pdf`;
+      const filename = `fastdl-receipt-${transaction.reference}.pdf`;
       const file = new File([blob], filename, { type: 'application/pdf' });
 
       if (
@@ -186,7 +195,7 @@ export const TransactionReceiptPage: React.FC<TransactionReceiptPageProps> = ({
         try {
           await navigator.share({
             files: [file],
-            title: 'E&M Pay Transaction Receipt (PDF)',
+            title: 'FastDL Bank Transaction Receipt (PDF)',
             text: shareSummaryText,
           });
           return;
@@ -263,7 +272,7 @@ export const TransactionReceiptPage: React.FC<TransactionReceiptPageProps> = ({
                     key={idx}
                     className="text-[22px] font-black tracking-tight text-[#1D1B5B] whitespace-nowrap"
                   >
-                    E&amp;M Pay
+                    FastDL Bank
                   </span>
                 ))}
               </div>
@@ -275,7 +284,7 @@ export const TransactionReceiptPage: React.FC<TransactionReceiptPageProps> = ({
                   <div className="flex items-center gap-2">
                     <OPayLogo size={30} />
                     <span className="text-[20px] font-extrabold tracking-tight text-[#1D1B5B]">
-                      E&amp;M Pay
+                      FastDL Bank
                     </span>
                   </div>
                   <div className="text-right">
@@ -298,8 +307,18 @@ export const TransactionReceiptPage: React.FC<TransactionReceiptPageProps> = ({
                   <div className="text-[28px] font-extrabold text-[#BA7E44] tabular-nums leading-tight">
                     {formatNaira(transaction.amount)}
                   </div>
-                  <div className="mt-1 text-[16px] font-semibold text-[#1A1D23]">
-                    {transaction.status}
+                  <div
+                    className={`mt-1 text-[16px] font-semibold ${
+                      isSuccess
+                        ? 'text-[#1A1D23]'
+                        : isPending
+                        ? 'text-amber-600'
+                        : isReversed
+                        ? 'text-[#6D28D9]'
+                        : 'text-red-600'
+                    }`}
+                  >
+                    {displayStatus}
                   </div>
                   <div className="mt-0.5 text-[11.5px] text-gray-500">
                     {transaction.timestamp}
@@ -407,7 +426,7 @@ export const TransactionReceiptPage: React.FC<TransactionReceiptPageProps> = ({
                     {t.id === 'default' ? (
                       <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#1D1B5B]">
                         <OPayLogo size={14} />
-                        E&amp;M
+                        FastDL
                       </span>
                     ) : (
                       <span className="text-[9.5px] font-extrabold text-white text-center leading-tight">
@@ -577,8 +596,18 @@ export const TransactionReceiptPage: React.FC<TransactionReceiptPageProps> = ({
           <section className="relative bg-white rounded-2xl px-5 pt-9 pb-5 text-center shadow-[0_1px_4px_rgba(15,23,42,0.04)] mt-3">
             <div className="absolute -top-6 left-1/2 -translate-x-1/2 w-12 h-12 rounded-full bg-[#F5EBDD] border-2 border-white flex items-center justify-center shadow-xs">
               <Store className="w-5 h-5 text-[#1A1D23] stroke-[1.9]" />
-              <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#BA7E44] text-white text-[8px] font-black flex items-center justify-center border border-white">
-                ✓
+              <span
+                className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full text-white text-[8px] font-black flex items-center justify-center border border-white ${
+                  isSuccess
+                    ? 'bg-[#BA7E44]'
+                    : isPending
+                    ? 'bg-amber-600'
+                    : isReversed
+                    ? 'bg-[#6D28D9]'
+                    : 'bg-red-600'
+                }`}
+              >
+                {isSuccess ? '✓' : isPending ? '•' : '!'}
               </span>
             </div>
 
@@ -595,22 +624,46 @@ export const TransactionReceiptPage: React.FC<TransactionReceiptPageProps> = ({
                 {isSuccess ? (
                   <CheckCircle2 className="w-4 h-4 text-[#BA7E44] fill-[#BA7E44] stroke-white" />
                 ) : isPending ? (
-                  <Clock className="w-4 h-4 text-amber-500" />
+                  <Clock className="w-4 h-4 text-amber-600" />
                 ) : (
-                  <FileText className="w-4 h-4 text-red-500" />
+                  <FileText
+                    className={`w-4 h-4 ${isReversed ? 'text-[#6D28D9]' : 'text-red-600'}`}
+                  />
                 )}
                 <span
-                  className={`text-[13.5px] font-medium ${
+                  className={`text-[13.5px] font-semibold ${
                     isSuccess
                       ? 'text-[#BA7E44]'
                       : isPending
                       ? 'text-amber-600'
-                      : 'text-red-500'
+                      : isReversed
+                      ? 'text-[#6D28D9]'
+                      : 'text-red-600'
                   }`}
                 >
-                  {transaction.status}
+                  {displayStatus}
                 </span>
               </div>
+
+              {(isPending || isFailed || isReversed) && (
+                <div
+                  className={`mt-1 w-full rounded-xl px-3 py-2 text-[11.5px] leading-relaxed border ${
+                    isPending
+                      ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
+                      : isReversed
+                      ? 'bg-[#F5F3FF] border-[#DDD6FE] text-[#5B21B6]'
+                      : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+                  }`}
+                >
+                  {isInitiated
+                    ? 'Transfer initiated. Provider confirmation was interrupted or is awaiting response—tap Check Live Transfer Status below before retrying.'
+                    : isPending
+                    ? 'Processing via Flutterwave. Recipient bank settlement is NOT confirmed yet—awaiting final provider status.'
+                    : isReversed
+                    ? 'This transfer was reversed at the provider and refunded to your FastDL Bank wallet.'
+                    : transaction.note || 'This transfer failed at the provider and did not settle to the recipient bank.'}
+                </div>
+              )}
 
               {isPending &&
                 onRefreshStatus &&
@@ -679,7 +732,7 @@ export const TransactionReceiptPage: React.FC<TransactionReceiptPageProps> = ({
               <div className="flex items-center justify-between gap-4">
                 <span className="text-gray-500 shrink-0">Payment Method</span>
                 <span className="inline-flex items-center gap-1 font-medium text-[#1A1D23]">
-                  <span>E&amp;M Pay Wallet</span>
+                  <span>FastDL Bank Wallet</span>
                   <ChevronRight className="w-3.5 h-3.5 text-gray-400" />
                 </span>
               </div>

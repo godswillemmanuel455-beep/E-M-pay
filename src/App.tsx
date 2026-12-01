@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { AnimatePresence } from 'motion/react';
 import {
+  AlertTriangle,
   CreditCard,
   Gift,
   Home,
@@ -12,42 +13,62 @@ import {
 } from 'lucide-react';
 import { ActionModals } from './components/ActionModals';
 import { AddMoneyPage } from './components/AddMoneyPage';
+import { AdminDashboardModal } from './components/AdminDashboardModal';
 import { AirtimeDataPage } from './components/AirtimeDataPage';
 import { AuthScreens, type BackendAccountPayload } from './components/AuthScreens';
+import { BankAlertBanner } from './components/BankAlertBanner';
 import { BankTransferPage } from './components/BankTransferPage';
 import { CardsView } from './components/CardsView';
 import { GuestHomeView } from './components/GuestHomeView';
+import { HelpCenterPage } from './components/HelpCenterPage';
 import { HomeDashboard } from './components/HomeDashboard';
+import { PwaInstallBanner } from './components/PwaInstallBanner';
 import { KycVerificationModal } from './components/KycVerificationModal';
-import { calculateLoanCharges } from './components/LoanPage';
 import { LockScreen } from './components/LockScreen';
+import { MarketplacePage } from './components/MarketplacePage';
 import { MeView } from './components/MeView';
 import { OPayLogo } from './components/OPayLogo';
+import { QrPayModal } from './components/QrPayModal';
 import { RewardsView } from './components/RewardsView';
+import { SettingsPage } from './components/SettingsPage';
 import { SplashScreen } from './components/SplashScreen';
 import { TransactionReceiptPage } from './components/TransactionReceiptPage';
 import { TransactionsPage } from './components/TransactionsPage';
 import { WealthView } from './components/WealthView';
+import {
+  dispatchPhoneNotification,
+  ensureNotificationServiceWorker,
+  requestPhoneNotificationPermission,
+} from './utils/phoneNotifications';
+import { speakPaymentReceived } from './utils/aiVoice';
 import {
   ensureFirebaseAuthUser,
   syncWalletToFirestore,
   syncPrivateProfileToFirestore,
   syncTransactionToFirestore,
 } from './utils/firebaseSync';
+import { signOut } from 'firebase/auth';
 import { auth } from './firebase';
 import {
   autoCheckDepositApi,
+  buildWebSocketUrl,
   checkSessionApi,
   clearAllCachedAccounts,
   fetchAccountSnapshotApi,
+  fetchLiveAppStateApi,
+  getInMemorySessionToken,
+  getSavedAccountSnapshot,
   getSavedSessionPhone,
   logoutApi,
   payBillApi,
   saveAccountSnapshotApi,
+  setSavedAccountSnapshot,
   setSavedSessionPhone,
   transferToEmPayAccountApi,
   transferToOtherBankApi,
+  tryRestoreSessionApi,
   verifyBankTransferStatusApi,
+  verifyBillStatusApi,
   verifyFlwDepositApi,
   type VirtualAccountInfo,
 } from './utils/authApi';
@@ -63,6 +84,7 @@ import {
 } from './data/initialState';
 import type {
   BankCard,
+  LiveAppSettings,
   LoanApplicationInfo,
   LoanState,
   ModalType,
@@ -82,6 +104,7 @@ interface AccountState {
   welcomeBonusCreditedToBalance?: boolean;
   checkedInToday: boolean;
   hideBalance: boolean;
+  frozen?: boolean;
   profile: UserProfile;
   transactions: Transaction[];
   savingsGoals: SavingsGoal[];
@@ -89,6 +112,9 @@ interface AccountState {
   notifications: NotificationItem[];
   loan: LoanState;
   virtualAccount?: VirtualAccountInfo | null;
+  faceVerification?: BackendAccountPayload['faceVerification'];
+  trustedDevices?: BackendAccountPayload['trustedDevices'];
+  aiSecurityLogs?: BackendAccountPayload['aiSecurityLogs'];
 }
 
 const DEFAULT_EMPTY_STATE: AccountState = {
@@ -99,6 +125,7 @@ const DEFAULT_EMPTY_STATE: AccountState = {
   welcomeBonusCreditedToBalance: false,
   checkedInToday: false,
   hideBalance: false,
+  frozen: false,
   profile: INITIAL_PROFILE,
   transactions: INITIAL_TRANSACTIONS,
   savingsGoals: INITIAL_SAVINGS_GOALS,
@@ -106,6 +133,9 @@ const DEFAULT_EMPTY_STATE: AccountState = {
   notifications: INITIAL_NOTIFICATIONS,
   loan: INITIAL_LOAN,
   virtualAccount: null,
+  faceVerification: { enrolled: false },
+  trustedDevices: [],
+  aiSecurityLogs: [],
 };
 
 type AuthStage = 'guest' | 'login' | 'signup' | 'authenticated' | 'locked';
@@ -119,6 +149,7 @@ function mapBackendAccountToState(acc: BackendAccountPayload): AccountState {
     welcomeBonusCreditedToBalance: false,
     checkedInToday: acc.checkedInToday,
     hideBalance: acc.hideBalance,
+    frozen: Boolean(acc.frozen),
     profile: acc.profile,
     transactions: acc.transactions as Transaction[],
     savingsGoals: acc.savingsGoals as SavingsGoal[],
@@ -139,6 +170,9 @@ function mapBackendAccountToState(acc: BackendAccountPayload): AccountState {
       application: acc.loan?.application as LoanApplicationInfo | undefined,
     },
     virtualAccount: acc.virtualAccount ?? null,
+    faceVerification: acc.faceVerification ?? { enrolled: false },
+    trustedDevices: acc.trustedDevices ?? [],
+    aiSecurityLogs: acc.aiSecurityLogs ?? [],
   };
 }
 
@@ -161,33 +195,146 @@ function formatOpayTimestamp(date = new Date()): string {
   return `${month} ${day}${suffix}, ${hh}:${mm}:${ss}`;
 }
 
+function isAdminDeepLink(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.replace(/\/+$/, '');
+  const params = new URLSearchParams(window.location.search);
+  return (
+    path === '/admin' ||
+    params.get('admin') === '1' ||
+    params.get('admin') === 'true' ||
+    window.location.hash === '#admin'
+  );
+}
+
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
-  const [authStage, setAuthStage] = useState<AuthStage>(() =>
-    getSavedSessionPhone() ? 'authenticated' : 'guest'
-  );
+  const [wantsAdminRoute, setWantsAdminRoute] = useState<boolean>(() => isAdminDeepLink());
+  const [state, setState] = useState<AccountState>(() => {
+    const hasSavedSession = Boolean(getSavedSessionPhone() || getInMemorySessionToken());
+    const cached = hasSavedSession ? getSavedAccountSnapshot() : null;
+    if (!cached) return DEFAULT_EMPTY_STATE;
+    const mapped = mapBackendAccountToState(cached);
+    if (mapped.profile.preferences?.hideBalanceOnLaunch) {
+      mapped.hideBalance = true;
+    }
+    return mapped;
+  });
+  const hasUnlockedLaunchRef = useRef(false);
+  const [authStage, setAuthStage] = useState<AuthStage>(() => {
+    const hasSavedSession = Boolean(getSavedSessionPhone() || getInMemorySessionToken());
+    if (!hasSavedSession) return 'login';
+    const cached = getSavedAccountSnapshot();
+    return cached?.profile?.preferences?.appLockOnLaunch === false ? 'authenticated' : 'locked';
+  });
   const [activeTab, setActiveTab] = useState<NavTab>('home');
-  const [modal, setModal] = useState<ModalType>({ kind: 'none' });
+  const [modal, setModal] = useState<ModalType>(() =>
+    isAdminDeepLink() ? { kind: 'admin' } : { kind: 'none' }
+  );
   const [receiptReturnToHistory, setReceiptReturnToHistory] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const [state, setState] = useState<AccountState>(DEFAULT_EMPTY_STATE);
+  const [liveAppSettings, setLiveAppSettings] = useState<LiveAppSettings | null>(null);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
 
-  // Ensure Firebase user session & restore persisted E&M Pay login across page reloads
+  const topNotificationIdRef = useRef<string | null>(null);
+
   useEffect(() => {
+    const onQuotaExceeded = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
+
+  // Sync user's selected theme accent onto root document
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const theme = state.profile.preferences?.themeAccent || 'warm-gold';
+    document.documentElement.dataset.theme = theme;
+  }, [state.profile.preferences?.themeAccent]);
+
+  const triggerPushNotification = useCallback(
+    ({
+      title,
+      body,
+    }: {
+      title: string;
+      body: string;
+      time?: string;
+      category?: NotificationItem['category'];
+    }) => {
+      if (state.profile.preferences?.pushNotificationsEnabled === false) {
+        return;
+      }
+
+      void dispatchPhoneNotification({
+        title,
+        body,
+        tag: `fastdl_${Date.now()}`,
+      });
+    },
+    [state.profile.preferences?.pushNotificationsEnabled]
+  );
+
+  useEffect(() => {
+    if (state.notifications.length > 0) {
+      const latest = state.notifications[0];
+      if (latest && latest.id !== topNotificationIdRef.current) {
+        if (topNotificationIdRef.current !== null && state.profile.preferences?.pushNotificationsEnabled !== false) {
+          void dispatchPhoneNotification({
+            title: latest.title,
+            body: latest.body,
+            tag: latest.id,
+          });
+        }
+        topNotificationIdRef.current = latest.id;
+      }
+    }
+  }, [state.notifications, state.profile.preferences?.pushNotificationsEnabled]);
+
+  useEffect(() => {
+    if (!wantsAdminRoute) return;
+    setModal({ kind: 'admin' });
+    setWantsAdminRoute(false);
+  }, [wantsAdminRoute]);
+
+  // Ensure Service Worker, Firebase session & restore persisted login across page reloads & container restarts
+  useEffect(() => {
+    void ensureNotificationServiceWorker();
     void ensureFirebaseAuthUser();
     void checkSessionApi()
-      .then(({ ok, account }) => {
+      .then(async ({ ok, status, account }) => {
         if (ok && account) {
-          setState(mapBackendAccountToState(account));
-          setAuthStage('authenticated');
+          setSavedAccountSnapshot(account);
+          const mapped = mapBackendAccountToState(account);
+          if (mapped.profile.preferences?.hideBalanceOnLaunch) {
+            mapped.hideBalance = true;
+          }
+          setState(mapped);
+          const shouldLockOnLaunch =
+            mapped.profile.preferences?.appLockOnLaunch !== false && !hasUnlockedLaunchRef.current;
+          setAuthStage(shouldLockOnLaunch ? 'locked' : 'authenticated');
         } else {
+          const restored = await tryRestoreSessionApi();
+          if (restored.ok && restored.account) {
+            setSavedAccountSnapshot(restored.account);
+            const mapped = mapBackendAccountToState(restored.account);
+            if (mapped.profile.preferences?.hideBalanceOnLaunch) {
+              mapped.hideBalance = true;
+            }
+            setState(mapped);
+            const shouldLockOnLaunch =
+              mapped.profile.preferences?.appLockOnLaunch !== false && !hasUnlockedLaunchRef.current;
+            setAuthStage(shouldLockOnLaunch ? 'locked' : 'authenticated');
+            return;
+          }
+          // Clear stale local snapshots so different phones never show outdated phantom amounts
           clearAllCachedAccounts();
+          void signOut(auth).catch(() => {});
           setState(DEFAULT_EMPTY_STATE);
-          setAuthStage('guest');
+          setAuthStage('login');
         }
       })
       .catch(() => {
-        // Keep guest stage if offline
+        // Keep current session state on transient/offline errors
       });
   }, []);
 
@@ -208,8 +355,7 @@ export default function App() {
         nextState.checkedInToday,
         nextState.hideBalance,
         nextState.loan.eligibleLimit,
-        nextState.loan.activeBalance,
-        nextState.virtualAccount
+        nextState.loan.activeBalance
       );
       void syncPrivateProfileToFirestore(auth.currentUser.uid, nextState.profile);
     }
@@ -229,7 +375,7 @@ export default function App() {
     const activePhone = state.profile.normalizedPhone;
 
     // Refresh latest snapshot & reconcile incoming Flutterwave deposits immediately
-    void fetchAccountSnapshotApi(activePhone)
+    void fetchAccountSnapshotApi(activePhone, true)
       .then((acc) => {
         if (acc) {
           setState(mapBackendAccountToState(acc));
@@ -245,14 +391,22 @@ export default function App() {
         if (!res.ok || !res.data.account) return;
         const acc = res.data.account;
         if (res.data.credited && res.data.transaction) {
+          setSavedAccountSnapshot(acc);
           setState(mapBackendAccountToState(acc));
           showToast(`Wallet funded with ${formatNaira(res.data.amount ?? 0)}`);
+          speakPaymentReceived(res.data.amount ?? 0, state.profile.preferences?.aiVoicePersona || 'female');
+          triggerPushNotification({
+            title: 'Incoming Bank Transfer Received 💰',
+            body: `Your wallet was credited with ${formatNaira(res.data.amount ?? 0)} from ${(res.data.transaction as Transaction).counterparty || 'Bank Transfer'}.`,
+          });
         } else {
           setState((prev) => {
             const latestPrev = prev.transactions[0];
             const latestAcc = (acc.transactions as Transaction[])[0];
             const hasPendingMismatch = prev.transactions.some((pt) => {
-              if (pt.status !== 'Pending') return false;
+              if (pt.status !== 'Initiated' && pt.status !== 'Processing' && pt.status !== 'Pending') {
+                return false;
+              }
               const match = (acc.transactions as Transaction[]).find(
                 (at) => at.reference === pt.reference
               );
@@ -302,6 +456,11 @@ export default function App() {
             notifications: acc.notifications as NotificationItem[],
           }));
           showToast(`Wallet funded with ${formatNaira(tx.amount)}`);
+          speakPaymentReceived(tx.amount, state.profile.preferences?.aiVoicePersona || 'female');
+          triggerPushNotification({
+            title: 'Incoming Bank Transfer Received 💰',
+            body: `Your FastDL Bank wallet has been credited with ${formatNaira(tx.amount)}.`,
+          });
           setModal({ kind: 'receipt', transaction: tx });
         }
       });
@@ -321,18 +480,115 @@ export default function App() {
     }, 2600);
   };
 
+  // Real-time WebSocket + fallback sync so Admin Dashboard changes (freeze, promo, stamp duty, toggles)
+  // reflect immediately in the User UI without reloading
+  useEffect(() => {
+    let closed = false;
+    let ws: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    const activePhone =
+      authStage === 'authenticated' ? state.profile.normalizedPhone : undefined;
+
+    const pullLiveState = async () => {
+      try {
+        const res = await fetchLiveAppStateApi();
+        if (closed || !res.ok) return;
+        if (res.data.appSettings) {
+          setLiveAppSettings(res.data.appSettings);
+        }
+        const liveAcc = res.data.account;
+        if (
+          liveAcc &&
+          authStage === 'authenticated' &&
+          state.profile.normalizedPhone &&
+          liveAcc.normalizedPhone === state.profile.normalizedPhone
+        ) {
+          setSavedAccountSnapshot(liveAcc);
+          setState((prev) => {
+            const nextFrozen = Boolean(liveAcc.frozen);
+            const prevFrozen = Boolean(prev.frozen);
+            const latestPrev = prev.transactions[0];
+            const latestLive = (liveAcc.transactions as Transaction[])[0];
+            const changed =
+              prevFrozen !== nextFrozen ||
+              prev.balance !== liveAcc.balance ||
+              prev.cashbackBalance !== liveAcc.cashbackBalance ||
+              prev.transactions.length !== liveAcc.transactions.length ||
+              prev.notifications.length !== liveAcc.notifications.length ||
+              latestPrev?.status !== latestLive?.status;
+
+            if (!changed) return prev;
+            if (prevFrozen !== nextFrozen) {
+              showToast(
+                nextFrozen
+                  ? 'Security notice: Your account was temporarily frozen by Admin.'
+                  : 'Good news: Your account restriction was lifted by Admin.'
+              );
+            }
+            return mapBackendAccountToState(liveAcc);
+          });
+        }
+        window.dispatchEvent(new CustomEvent('fastdl:live_update', { detail: res.data }));
+      } catch {
+        // Ignore transient offline errors
+      }
+    };
+
+    const connectWs = () => {
+      if (closed || typeof WebSocket === 'undefined') return;
+      try {
+        const wsUrl = buildWebSocketUrl('/api/live-updates', { phone: activePhone });
+        ws = new WebSocket(wsUrl);
+        ws.onmessage = () => {
+          void pullLiveState();
+        };
+        ws.onclose = () => {
+          if (closed) return;
+          reconnectTimer = window.setTimeout(connectWs, 4000);
+        };
+        ws.onerror = () => {
+          ws?.close();
+        };
+      } catch {
+        // Fallback polling continues
+      }
+    };
+
+    void pullLiveState();
+    connectWs();
+    const fallbackTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void pullLiveState();
+      }
+    }, 8000);
+
+    return () => {
+      closed = true;
+      window.clearInterval(fallbackTimer);
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      if (ws) {
+        ws.onclose = null;
+        ws.close();
+      }
+    };
+  }, [authStage, state.profile.normalizedPhone]);
+
   const handleRefreshDashboard = async () => {
     if (!state.profile.normalizedPhone) return;
     const activePhone = state.profile.normalizedPhone;
     try {
       const [acc, depRes] = await Promise.all([
-        fetchAccountSnapshotApi(activePhone),
+        fetchAccountSnapshotApi(activePhone, true),
         autoCheckDepositApi(activePhone),
       ]);
       if (depRes?.ok && depRes.data?.account) {
         setState(mapBackendAccountToState(depRes.data.account));
         if (depRes.data.credited && depRes.data.transaction) {
           showToast(`Wallet funded: +${formatNaira(depRes.data.amount ?? 0)}`);
+          triggerPushNotification({
+            title: 'Incoming Bank Transfer Received 💰',
+            body: `Your wallet was credited with ${formatNaira(depRes.data.amount ?? 0)}.`,
+          });
         } else {
           showToast('Account balances and transactions refreshed');
         }
@@ -349,17 +605,30 @@ export default function App() {
 
   const handleAuthComplete = (account: BackendAccountPayload) => {
     setSavedSessionPhone(account.normalizedPhone);
-    setState(mapBackendAccountToState(account));
+    setSavedAccountSnapshot(account);
+    const mapped = mapBackendAccountToState(account);
+    if (mapped.profile.preferences?.hideBalanceOnLaunch) {
+      mapped.hideBalance = true;
+    }
+    hasUnlockedLaunchRef.current = true;
+    setState(mapped);
     setAuthStage('authenticated');
     setActiveTab('home');
     showToast(`Welcome, ${account.profile.firstName}!`);
+    if (mapped.profile.preferences?.pushNotificationsEnabled !== false) {
+      void requestPhoneNotificationPermission();
+    }
   };
 
   const handleSignOut = async () => {
     await logoutApi();
+    if (auth?.currentUser) {
+      await signOut(auth).catch(() => {});
+    }
     setSavedSessionPhone(null);
+    setSavedAccountSnapshot(null);
     setState(DEFAULT_EMPTY_STATE);
-    setAuthStage('guest');
+    setAuthStage('login');
     setActiveTab('home');
     setModal({ kind: 'none' });
   };
@@ -382,6 +651,11 @@ export default function App() {
       notifications: account.notifications as NotificationItem[],
     }));
     showToast(`Wallet funded with ${formatNaira(transaction.amount)}`);
+    speakPaymentReceived(transaction.amount, state.profile.preferences?.aiVoicePersona || 'female');
+    triggerPushNotification({
+      title: 'Incoming Bank Transfer Received 💰',
+      body: `Wallet funded with ${formatNaira(transaction.amount)}.`,
+    });
     setModal({ kind: 'receipt', transaction });
   };
 
@@ -393,6 +667,11 @@ export default function App() {
     amount,
     note,
     pin,
+    idempotencyKey,
+    stepUpChallengeId,
+    stepUpOtpCode,
+    faceSignature,
+    livenessPassed,
   }: {
     recipientName: string;
     accountNumber: string;
@@ -401,7 +680,33 @@ export default function App() {
     amount: number;
     note?: string;
     pin: string;
-  }): Promise<{ error?: string; transaction?: Transaction }> => {
+    idempotencyKey?: string;
+    stepUpChallengeId?: string;
+    stepUpOtpCode?: string;
+    faceSignature?: number[];
+    livenessPassed?: boolean;
+  }): Promise<{
+    error?: string;
+    transaction?: Transaction;
+    requiresStepUp?: boolean;
+    requiresFaceLiveness?: boolean;
+    hasEnrolledFace?: boolean;
+    riskScore?: number;
+    riskSignals?: string[];
+    challengeId?: string;
+    maskedEmail?: string;
+    reason?: string;
+    otpCode?: string;
+    uncertain?: boolean;
+    requiresVerification?: boolean;
+    providerRejected?: boolean;
+    providerHttpStatus?: number | null;
+    providerMessage?: string;
+    errorCode?: string;
+    diagnosticHint?: string;
+    outboundIp?: string | null;
+    fundingSource?: { currency?: string; availableBalance?: number | null; ledgerBalance?: number | null } | null;
+  }> => {
     if (!amount || amount < 100) {
       return { error: 'Minimum transfer to another bank is ₦100.' };
     }
@@ -422,48 +727,90 @@ export default function App() {
       amount,
       note,
       pin,
+      idempotencyKey,
+      stepUpChallengeId,
+      stepUpOtpCode,
+      faceSignature,
+      livenessPassed,
     });
 
-    if (!res.ok) {
-      return {
-        error: res.data.error ?? 'Unable to complete bank transfer right now.',
-      };
-    }
-
-    const sender = res.data.senderAccount;
-    if (sender) {
+    if (res.data.senderAccount) {
+      const sender = res.data.senderAccount;
+      setSavedAccountSnapshot(sender);
       setState((prev) => ({
         ...prev,
         balance: sender.balance,
         transactions: sender.transactions as Transaction[],
         notifications: sender.notifications as NotificationItem[],
+        faceVerification: sender.faceVerification ?? prev.faceVerification,
+        trustedDevices: sender.trustedDevices ?? prev.trustedDevices,
+        aiSecurityLogs: sender.aiSecurityLogs ?? prev.aiSecurityLogs,
       }));
     }
 
-    const tx = res.data.transaction as Transaction | undefined;
+    if (!res.ok) {
+      return {
+        error: res.data.error ?? 'Unable to complete bank transfer right now.',
+        transaction: res.data.transaction as Transaction | undefined,
+        requiresStepUp: res.data.requiresStepUp,
+        requiresFaceLiveness: res.data.requiresFaceLiveness,
+        hasEnrolledFace: res.data.hasEnrolledFace,
+        riskScore: res.data.riskScore,
+        riskSignals: res.data.riskSignals,
+        challengeId: res.data.challengeId,
+        maskedEmail: res.data.maskedEmail,
+        reason: res.data.reason,
+        otpCode: res.data.otpCode,
+        uncertain: res.data.uncertain,
+        requiresVerification: res.data.requiresVerification,
+        providerRejected: res.data.providerRejected,
+        providerHttpStatus: res.data.providerHttpStatus,
+        providerMessage: res.data.providerMessage,
+        errorCode: res.data.errorCode,
+        diagnosticHint: res.data.diagnosticHint,
+        outboundIp: res.data.outboundIp,
+        fundingSource: res.data.fundingSource,
+      };
+    }
+
+    const sender = res.data.senderAccount;
+    const tx = (res.data.transaction || (sender?.transactions as Transaction[])?.[0]) as
+      | Transaction
+      | undefined;
     if (tx) {
       showToast(
-        tx.status === 'Pending'
-          ? `Transfer of ${formatNaira(amount)} to ${tx.counterparty} submitted`
-          : `Sent ${formatNaira(amount)} to ${tx.counterparty}`
+        tx.status === 'Successful'
+          ? `Confirmed: Sent ${formatNaira(amount)} to ${tx.counterparty}`
+          : tx.status === 'Failed' || tx.status === 'Reversed'
+          ? `Transfer to ${tx.counterparty} did not complete (${tx.status})`
+          : `Transfer of ${formatNaira(amount)} to ${tx.counterparty} is ${
+              tx.status === 'Pending' ? 'Processing' : tx.status
+            }`
       );
+      if (tx.status === 'Successful') {
+        triggerPushNotification({
+          title: 'Bank Transfer Sent 📤',
+          body: `You transferred ${formatNaira(amount)} to ${tx.counterparty} (${tx.bankName}).`,
+        });
+      }
       return { transaction: tx };
     }
     return { error: 'Transfer submitted without receipt details.' };
   };
 
-  const handleRefreshBankTransferStatus = async (tx: Transaction) => {
-    if (!state.profile.normalizedPhone) return;
+  const handleRefreshBankTransferStatus = async (tx: Transaction): Promise<Transaction | undefined> => {
+    if (!state.profile.normalizedPhone) return undefined;
     const res = await verifyBankTransferStatusApi({
       normalizedPhone: state.profile.normalizedPhone,
       reference: tx.reference,
     });
     if (!res.ok) {
       showToast(res.data.error ?? 'Unable to refresh transfer status.');
-      return;
+      return undefined;
     }
     if (res.data.senderAccount) {
       const sender = res.data.senderAccount;
+      setSavedAccountSnapshot(sender);
       setState((prev) => ({
         ...prev,
         balance: sender.balance,
@@ -473,17 +820,67 @@ export default function App() {
     }
     if (res.data.transaction) {
       const updatedTx = res.data.transaction as Transaction;
-      setModal({ kind: 'receipt', transaction: updatedTx });
+      setModal((prev) =>
+        prev.kind === 'receipt' ? { kind: 'receipt', transaction: updatedTx } : prev
+      );
       showToast(
         updatedTx.status === 'Successful'
-          ? 'Transfer confirmed Successful!'
+          ? 'Transfer confirmed Successful by Flutterwave!'
           : updatedTx.status === 'Reversed'
-          ? 'Transfer failed & refunded to your balance.'
+          ? 'Transfer failed and debit was reversed to your balance.'
+          : updatedTx.status === 'Failed'
+          ? 'Transfer failed at Flutterwave.'
+          : updatedTx.status === 'Initiated'
+          ? 'Transfer was initiated; awaiting provider confirmation.'
           : 'Transfer is still processing at Flutterwave.'
       );
+      return updatedTx;
     } else {
       showToast('Transfer is still processing.');
+      return undefined;
     }
+  };
+
+  const handleRefreshTransactionStatus = async (
+    tx: Transaction
+  ): Promise<Transaction | undefined> => {
+    if (!state.profile.normalizedPhone) return undefined;
+    if (tx.category === 'airtime' || tx.category === 'data') {
+      const res = await verifyBillStatusApi({
+        normalizedPhone: state.profile.normalizedPhone,
+        reference: tx.reference,
+      });
+      if (!res.ok) {
+        showToast(res.data.error ?? 'Unable to refresh recharge status.');
+        return undefined;
+      }
+      if (res.data.account) {
+        const acc = res.data.account;
+        setSavedAccountSnapshot(acc);
+        setState((prev) => ({
+          ...prev,
+          balance: acc.balance,
+          transactions: acc.transactions as Transaction[],
+          notifications: acc.notifications as NotificationItem[],
+        }));
+      }
+      if (res.data.transaction) {
+        const updatedTx = res.data.transaction as Transaction;
+        setModal((prev) =>
+          prev.kind === 'receipt' ? { kind: 'receipt', transaction: updatedTx } : prev
+        );
+        showToast(
+          updatedTx.status === 'Successful'
+            ? 'Recharge confirmed Successful!'
+            : updatedTx.status === 'Failed' || updatedTx.status === 'Reversed'
+            ? 'Recharge failed and was refunded to your wallet.'
+            : 'Recharge is still processing.'
+        );
+        return updatedTx;
+      }
+      return undefined;
+    }
+    return handleRefreshBankTransferStatus(tx);
   };
 
   const handleEmPayTransfer = async ({
@@ -491,12 +888,36 @@ export default function App() {
     amount,
     note,
     pin,
+    idempotencyKey,
+    stepUpChallengeId,
+    stepUpOtpCode,
+    faceSignature,
+    livenessPassed,
   }: {
     recipientIdentifier: string;
     amount: number;
     note?: string;
     pin: string;
-  }): Promise<{ error?: string; transaction?: Transaction }> => {
+    idempotencyKey?: string;
+    stepUpChallengeId?: string;
+    stepUpOtpCode?: string;
+    faceSignature?: number[];
+    livenessPassed?: boolean;
+  }): Promise<{
+    error?: string;
+    transaction?: Transaction;
+    requiresStepUp?: boolean;
+    requiresFaceLiveness?: boolean;
+    hasEnrolledFace?: boolean;
+    riskScore?: number;
+    riskSignals?: string[];
+    challengeId?: string;
+    maskedEmail?: string;
+    reason?: string;
+    otpCode?: string;
+    uncertain?: boolean;
+    requiresVerification?: boolean;
+  }> => {
     if (!amount || amount < 10) {
       return { error: 'Minimum transfer to an E&M Pay account is ₦10.' };
     }
@@ -514,27 +935,51 @@ export default function App() {
       amount,
       note,
       pin,
+      idempotencyKey,
+      stepUpChallengeId,
+      stepUpOtpCode,
+      faceSignature,
+      livenessPassed,
     });
 
     if (!res.ok) {
       return {
         error: res.data.error ?? 'Unable to complete E&M Pay transfer right now.',
+        requiresStepUp: res.data.requiresStepUp,
+        requiresFaceLiveness: res.data.requiresFaceLiveness,
+        hasEnrolledFace: res.data.hasEnrolledFace,
+        riskScore: res.data.riskScore,
+        riskSignals: res.data.riskSignals,
+        challengeId: res.data.challengeId,
+        maskedEmail: res.data.maskedEmail,
+        reason: res.data.reason,
+        otpCode: res.data.otpCode,
+        uncertain: res.data.uncertain,
+        requiresVerification: res.data.requiresVerification,
       };
     }
 
     const sender = res.data.senderAccount;
     if (sender) {
+      setSavedAccountSnapshot(sender);
       setState((prev) => ({
         ...prev,
         balance: sender.balance,
         transactions: sender.transactions as Transaction[],
         notifications: sender.notifications as NotificationItem[],
+        faceVerification: sender.faceVerification ?? prev.faceVerification,
+        trustedDevices: sender.trustedDevices ?? prev.trustedDevices,
+        aiSecurityLogs: sender.aiSecurityLogs ?? prev.aiSecurityLogs,
       }));
     }
 
     const tx = res.data.transaction as Transaction | undefined;
     if (tx) {
       showToast(`Sent ${formatNaira(amount)} to ${tx.counterparty}`);
+      triggerPushNotification({
+        title: 'E&M Pay Transfer Sent ⚡',
+        body: `You sent ${formatNaira(amount)} to ${tx.counterparty}.`,
+      });
       return { transaction: tx };
     }
     return { error: 'Transfer recorded without receipt details.' };
@@ -550,9 +995,15 @@ export default function App() {
     carrier,
     billerCode,
     itemCode,
+    planId,
     billType,
     cashbackEarned,
     pin,
+    idempotencyKey,
+    stepUpChallengeId,
+    stepUpOtpCode,
+    faceSignature,
+    livenessPassed,
   }: {
     title: string;
     counterparty: string;
@@ -563,10 +1014,29 @@ export default function App() {
     carrier?: string;
     billerCode?: string;
     itemCode?: string;
+    planId?: string;
     billType?: string;
     cashbackEarned?: number;
     pin: string;
-  }): Promise<{ error?: string; transaction?: Transaction }> => {
+    idempotencyKey?: string;
+    stepUpChallengeId?: string;
+    stepUpOtpCode?: string;
+    faceSignature?: number[];
+    livenessPassed?: boolean;
+  }): Promise<{
+    error?: string;
+    transaction?: Transaction;
+    vtuWalletUnfunded?: boolean;
+    requiresStepUp?: boolean;
+    requiresFaceLiveness?: boolean;
+    hasEnrolledFace?: boolean;
+    riskScore?: number;
+    riskSignals?: string[];
+    challengeId?: string;
+    maskedEmail?: string;
+    reason?: string;
+    otpCode?: string;
+  }> => {
     if (!amount || amount < 50) {
       return { error: 'Minimum recharge or bill payment is ₦50.' };
     }
@@ -590,16 +1060,19 @@ export default function App() {
       counterparty,
       billerCode,
       itemCode,
+      planId,
       billType,
       cashbackEarned,
+      idempotencyKey,
+      stepUpChallengeId,
+      stepUpOtpCode,
+      faceSignature,
+      livenessPassed,
     });
-
-    if (!res.ok) {
-      return { error: res.data.error ?? 'Unable to complete purchase right now.' };
-    }
 
     if (res.data.account) {
       const acc = res.data.account;
+      setSavedAccountSnapshot(acc);
       setState((prev) => ({
         ...prev,
         balance: acc.balance,
@@ -607,12 +1080,47 @@ export default function App() {
         earnedToday: acc.earnedToday,
         transactions: acc.transactions as Transaction[],
         notifications: acc.notifications as NotificationItem[],
+        faceVerification: acc.faceVerification ?? prev.faceVerification,
+        trustedDevices: acc.trustedDevices ?? prev.trustedDevices,
+        aiSecurityLogs: acc.aiSecurityLogs ?? prev.aiSecurityLogs,
       }));
+    }
+
+    if (!res.ok) {
+      return {
+        error: res.data.error ?? 'Unable to complete purchase right now.',
+        vtuWalletUnfunded: Boolean(res.data.vtuWalletUnfunded),
+        transaction: res.data.transaction as Transaction | undefined,
+        requiresStepUp: res.data.requiresStepUp,
+        requiresFaceLiveness: res.data.requiresFaceLiveness,
+        hasEnrolledFace: res.data.hasEnrolledFace,
+        riskScore: res.data.riskScore,
+        riskSignals: res.data.riskSignals,
+        challengeId: res.data.challengeId,
+        maskedEmail: res.data.maskedEmail,
+        reason: res.data.reason,
+        otpCode: res.data.otpCode,
+      };
     }
 
     const tx = res.data.transaction as Transaction | undefined;
     if (tx) {
-      showToast(`${title} successful!`);
+      showToast(
+        tx.status === 'Pending'
+          ? `${title} is processing — checking delivery status`
+          : `${title} successful!`
+      );
+      if (tx.status === 'Successful') {
+        triggerPushNotification({
+          title:
+            category === 'data'
+              ? 'Data Bundle Activated 📶'
+              : category === 'airtime'
+              ? 'Airtime Purchase Successful ⚡'
+              : `${title} Successful ✅`,
+          body: `Your ${title} for ${accountNumber} (${formatNaira(amount)}) was delivered.`,
+        });
+      }
       return { transaction: tx };
     }
     return { error: 'Purchase completed without receipt details.' };
@@ -683,76 +1191,13 @@ export default function App() {
   };
 
   const handleApplyLoan = (
-    amount: number,
-    info: LoanApplicationInfo
+    _amount: number,
+    _info: LoanApplicationInfo
   ): { error?: string; transaction?: Transaction } => {
-    if (state.loan.activeBalance > 0) {
-      return {
-        error:
-          'You have an unpaid loan debt. Pay off your existing debt in full before collecting another loan.',
-      };
-    }
-    const starterLimit =
-      !state.loan.unlocked90Days && state.loan.eligibleLimit > 30000
-        ? 30000
-        : state.loan.eligibleLimit;
-    if (!amount || amount < 4000) {
-      return { error: 'Minimum collectable loan is ₦4,000.' };
-    }
-    if (amount > starterLimit) {
-      return { error: `Exceeds your loan limit of ${formatNaira(starterLimit)}.` };
-    }
-    if (info.tenureDays === 90 && !state.loan.unlocked90Days) {
-      return { error: '90 Days repayment is locked until you repay an active loan on time.' };
-    }
-
-    const charges = calculateLoanCharges(amount, info.tenureDays);
-
-    const tx: Transaction = {
-      id: `tx_${Date.now()}`,
-      title: 'E&M Pay Instant Loan Disbursement',
-      counterparty: 'E&M Pay Loan Center',
-      bankName: 'E&M Pay Credit',
-      accountNumber: state.profile.accountNumber,
-      amount,
-      type: 'credit',
-      category: 'loan',
-      timestamp: formatOpayTimestamp(),
-      reference: makeReference('LN'),
-      status: 'Successful',
+    return {
+      error:
+        'Instant unbacked loan credit is disabled. Please fund your wallet via real bank transfer.',
     };
-    const notif: NotificationItem = {
-      id: `not_${Date.now()}`,
-      title: `Loan Credited: ${formatNaira(amount)}`,
-      body: `${formatNaira(amount)} (${info.tenureDays} Days) credited. Total repayment incl. charges: ${formatNaira(charges.totalRepayment)}.`,
-      time: 'Just now',
-      read: false,
-      category: 'transaction',
-    };
-
-    commitState((prev) => ({
-      ...prev,
-      balance: prev.balance + amount,
-      loan: {
-        ...prev.loan,
-        eligibleLimit: starterLimit,
-        approvedPendingAmount: 0,
-        activeBalance: charges.totalRepayment,
-        principalAmount: amount,
-        totalCharges: charges.totalCharges,
-        dueDate: `${info.tenureDays} days from disbursement`,
-        application: {
-          ...info,
-          interestCharge: charges.interestCharge,
-          serviceFee: charges.serviceFee,
-          adminFee: charges.adminFee,
-        },
-      },
-      transactions: [tx, ...prev.transactions],
-      notifications: [notif, ...prev.notifications],
-    }));
-    showToast(`${formatNaira(amount)} loan credited to your balance`);
-    return { transaction: tx };
   };
 
   const handleBorrowLoan = (amount: number): string | null => {
@@ -861,12 +1306,14 @@ export default function App() {
     }));
   };
 
-  const handleUpdateProfile = (patch: Partial<UserProfile>) => {
+  const handleUpdateProfile = (patch: Partial<UserProfile>, silent = false) => {
     commitState((prev) => ({
       ...prev,
       profile: { ...prev.profile, ...patch },
     }));
-    showToast('Profile settings updated');
+    if (!silent) {
+      showToast('Profile settings updated');
+    }
   };
 
   const handleSelectNavTab = (tab: NavTab) => {
@@ -889,20 +1336,71 @@ export default function App() {
     { id: 'me', label: 'Me', icon: UserIcon },
   ];
 
-  if (authStage === 'locked' && !showSplash) {
+  if (showSplash) {
     return (
-      <LockScreen
-        firstName={state.profile.firstName}
-        onUnlock={() => setAuthStage('authenticated')}
-        onSignOut={handleSignOut}
-        onReplaySplash={() => setShowSplash(true)}
-      />
+      <div className="min-h-[100dvh] w-full bg-[#BA7E44]">
+        <AnimatePresence>
+          <SplashScreen onComplete={() => setShowSplash(false)} />
+        </AnimatePresence>
+        <PwaInstallBanner />
+        <BankAlertBanner />
+      </div>
     );
   }
 
-  if ((authStage === 'login' || authStage === 'signup') && !showSplash) {
+  if (authStage === 'locked') {
+    return (
+      <>
+        <LockScreen
+          firstName={state.profile.firstName}
+          normalizedPhone={state.profile.normalizedPhone}
+          biometricCredentialId={state.profile.preferences?.biometricCredentialId}
+          biometricHardwareMode={state.profile.preferences?.biometricHardwareMode}
+          autoPromptBiometric={true}
+          onUnlock={() => {
+            hasUnlockedLaunchRef.current = true;
+            setAuthStage('authenticated');
+            if (state.profile.normalizedPhone) {
+              void fetchAccountSnapshotApi(state.profile.normalizedPhone, true).then((acc) => {
+                if (acc) setState(mapBackendAccountToState(acc));
+              });
+            }
+            if (state.profile.preferences?.pushNotificationsEnabled !== false) {
+              void requestPhoneNotificationPermission();
+            }
+          }}
+          onSignOut={handleSignOut}
+          onReplaySplash={() => setShowSplash(true)}
+          biometricsEnabled={
+            state.profile.biometricsEnabled !== false &&
+            state.profile.preferences?.biometricLoginEnabled !== false
+          }
+        />
+        <PwaInstallBanner />
+        <BankAlertBanner />
+      </>
+    );
+  }
+
+  if (authStage === 'login' || authStage === 'signup') {
     return (
       <div className="h-[100dvh] w-full overflow-y-auto bg-white text-[#1A1D23] select-none">
+        {mapsQuotaExceeded && (
+          <div className="sticky top-0 z-50 bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-900 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 font-medium">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              Google Maps quota reached for the demo key. Live coordinate fallback remains active.
+            </span>
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-bold underline shrink-0"
+            >
+              Fix Quota
+            </a>
+          </div>
+        )}
         {toast && (
           <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-[#1A1D23] text-white text-xs font-semibold shadow-lg whitespace-nowrap">
             {toast}
@@ -915,6 +1413,13 @@ export default function App() {
           onOpenHelp={() => setModal({ kind: 'assistant' })}
           onAuthComplete={handleAuthComplete}
         />
+        {modal.kind === 'assistant' && (
+          <HelpCenterPage
+            initialTopic={modal.topic}
+            isAuthenticated={false}
+            onClose={() => setModal({ kind: 'none' })}
+          />
+        )}
         <ActionModals
           modal={modal}
           onClose={() => setModal({ kind: 'none' })}
@@ -933,16 +1438,31 @@ export default function App() {
           onUpdateProfile={handleUpdateProfile}
           onReplaySplash={() => setShowSplash(true)}
         />
+        <PwaInstallBanner />
+        <BankAlertBanner />
       </div>
     );
   }
 
   return (
     <div className="h-[100dvh] w-full overflow-hidden flex flex-col lg:block lg:h-auto lg:min-h-screen lg:overflow-visible bg-[#F4F6F8] text-[#1A1D23] select-none">
-      {/* Brand Splash Screen Overlay */}
-      <AnimatePresence>
-        {showSplash && <SplashScreen onComplete={() => setShowSplash(false)} />}
-      </AnimatePresence>
+
+      {mapsQuotaExceeded && (
+        <div className="sticky top-0 z-50 bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-900 flex items-center justify-between gap-2 shrink-0">
+          <span className="flex items-center gap-1.5 font-medium">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            Google Maps quota reached. Interactive maps paused; live GPS coordinate tracking continues safely.
+          </span>
+          <a
+            href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-bold underline shrink-0"
+          >
+            Quota Help
+          </a>
+        </div>
+      )}
 
       {/* Toast Feedback */}
       {toast && (
@@ -1061,6 +1581,8 @@ export default function App() {
                 earnedToday={state.earnedToday}
                 businessSalesToday={state.businessSalesToday}
                 activeLoanBalance={state.loan.activeBalance}
+                frozen={state.frozen}
+                liveAppSettings={liveAppSettings}
                 hideBalance={state.hideBalance}
                 onToggleHideBalance={handleToggleHideBalance}
                 latestTransaction={state.transactions[0]}
@@ -1075,9 +1597,12 @@ export default function App() {
               <RewardsView
                 cashbackBalance={state.cashbackBalance}
                 checkedInToday={state.checkedInToday}
+                profile={state.profile}
                 onClaimDailyCheckIn={handleClaimDailyCheckIn}
                 onRedeemCashback={handleRedeemCashback}
                 onOpenModal={setModal}
+                onNotify={showToast}
+                onSwitchTab={setActiveTab}
               />
             )}
 
@@ -1086,6 +1611,8 @@ export default function App() {
                 availableBalance={state.balance}
                 savingsGoals={state.savingsGoals}
                 hideBalance={state.hideBalance}
+                autoSweepEnabled={Boolean(state.profile.preferences?.savingsAutoSweep)}
+                interestAlertsEnabled={state.profile.preferences?.savingsInterestAlerts !== false}
                 onToggleHideBalance={handleToggleHideBalance}
                 onMoveSavings={handleMoveSavings}
                 onCreateGoal={handleCreateGoal}
@@ -1166,6 +1693,36 @@ export default function App() {
 
 
 
+      {/* Full-Page Settings & About Experience */}
+      {authStage === 'authenticated' && modal.kind === 'settings' && (
+        <SettingsPage
+          profile={state.profile}
+          balance={state.balance}
+          hideBalance={state.hideBalance}
+          faceVerification={state.faceVerification}
+          trustedDevices={state.trustedDevices}
+          aiSecurityLogs={state.aiSecurityLogs}
+          onBack={() => setModal({ kind: 'none' })}
+          onOpenModal={setModal}
+          onOpenSavings={() => setActiveTab('wealth')}
+          onUpdateProfile={handleUpdateProfile}
+          onUpdateAccountFromBackend={(acc) => {
+            const typed = acc as BackendAccountPayload;
+            setSavedAccountSnapshot(typed);
+            setState(mapBackendAccountToState(typed));
+          }}
+          onToggleHideBalance={handleToggleHideBalance}
+          onReplaySplash={() => setShowSplash(true)}
+          onLockApp={() => {
+            setModal({ kind: 'none' });
+            setAuthStage('locked');
+          }}
+          onSignOut={handleSignOut}
+          onNotify={showToast}
+          onTriggerPushAlert={(title, body) => triggerPushNotification({ title, body })}
+        />
+      )}
+
       {/* Full-Page E&M Pay Transactions History */}
       {authStage === 'authenticated' && modal.kind === 'transactions' && (
         <TransactionsPage
@@ -1187,6 +1744,8 @@ export default function App() {
           mode={modal.mode}
           balance={state.balance}
           profile={state.profile}
+          frozen={state.frozen}
+          liveAppSettings={liveAppSettings}
           beneficiaries={INITIAL_BENEFICIARIES}
           transactions={state.transactions}
           onBack={() => setModal({ kind: 'none' })}
@@ -1203,10 +1762,48 @@ export default function App() {
           onOpenBills={(service) => setModal({ kind: 'bills', service })}
           onTransfer={handleTransfer}
           onEmPayTransfer={handleEmPayTransfer}
+          onRefreshStatus={handleRefreshBankTransferStatus}
           onCompleteReceipt={(transaction) => {
             setReceiptReturnToHistory(false);
             setModal({ kind: 'receipt', transaction });
           }}
+        />
+      )}
+
+      {/* Full-Page QR Pay & Receive Scanner */}
+      {authStage === 'authenticated' && modal.kind === 'qr' && (
+        <QrPayModal
+          balance={state.balance}
+          profile={state.profile}
+          frozen={state.frozen}
+          emPayTransfersEnabled={liveAppSettings?.emPayTransfersEnabled !== false}
+          onClose={() => setModal({ kind: 'none' })}
+          onEmPayTransfer={handleEmPayTransfer}
+          onCompleteReceipt={(transaction) => {
+            setReceiptReturnToHistory(false);
+            setModal({ kind: 'receipt', transaction });
+          }}
+        />
+      )}
+
+      {/* Full-Page Verified Marketplace & Live Delivery Location */}
+      {authStage === 'authenticated' && modal.kind === 'marketplace' && (
+        <MarketplacePage
+          profile={state.profile}
+          balance={state.balance}
+          frozen={state.frozen}
+          initialTab={modal.initialTab}
+          onBack={() => setModal({ kind: 'none' })}
+          onUpdateAccountFromBackend={(acc) => {
+            const typed = acc as BackendAccountPayload;
+            setSavedAccountSnapshot(typed);
+            setState(mapBackendAccountToState(typed));
+          }}
+          onCompleteReceipt={(transaction) => {
+            setReceiptReturnToHistory(false);
+            setModal({ kind: 'receipt', transaction });
+          }}
+          onNotify={showToast}
         />
       )}
 
@@ -1234,6 +1831,8 @@ export default function App() {
         <AddMoneyPage
           balance={state.balance}
           profile={state.profile}
+          frozen={state.frozen}
+          depositsEnabled={liveAppSettings?.depositsEnabled !== false}
           initialVirtualAccount={state.virtualAccount}
           onBack={() => setModal({ kind: 'none' })}
           onOpenHistory={() => setModal({ kind: 'transactions' })}
@@ -1252,7 +1851,10 @@ export default function App() {
       {/* Full-Page Transaction Details & Share Receipt */}
       {authStage === 'authenticated' && modal.kind === 'receipt' && (
         <TransactionReceiptPage
-          transaction={modal.transaction}
+          transaction={
+            state.transactions.find((t) => t.reference === modal.transaction.reference) ??
+            modal.transaction
+          }
           profile={state.profile}
           onBack={() => {
             if (receiptReturnToHistory) {
@@ -1280,7 +1882,10 @@ export default function App() {
             } else {
               setModal({
                 kind: 'transfer',
-                mode: tx.bankName.includes('E&M') ? 'opay' : 'bank',
+                mode:
+                  tx.bankName.includes('E&M') || tx.bankName.includes('FastDL')
+                    ? 'opay'
+                    : 'bank',
               });
             }
           }}
@@ -1288,7 +1893,30 @@ export default function App() {
             setReceiptReturnToHistory(false);
             setModal({ kind: 'transactions' });
           }}
-          onRefreshStatus={handleRefreshBankTransferStatus}
+          onRefreshStatus={handleRefreshTransactionStatus}
+        />
+      )}
+
+      {/* Full-App Operations & VTU Admin Console (accessible directly at /admin or from authorized admin Me tab) */}
+      {modal.kind === 'admin' && (
+        <AdminDashboardModal
+          currentWalletEmail={authStage === 'authenticated' ? state.profile.email : undefined}
+          onClose={() => {
+            setModal({ kind: 'none' });
+            if (isAdminDeepLink()) {
+              window.history.replaceState({}, document.title, '/');
+            }
+          }}
+        />
+      )}
+
+      {/* Full-Page Trained AI Help Center & Email Support (support@fastdlexpress.com) */}
+      {modal.kind === 'assistant' && (
+        <HelpCenterPage
+          initialTopic={modal.topic}
+          profile={authStage === 'authenticated' ? state.profile : undefined}
+          isAuthenticated={authStage === 'authenticated'}
+          onClose={() => setModal({ kind: 'none' })}
         />
       )}
 
@@ -1310,6 +1938,14 @@ export default function App() {
         onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
         onUpdateProfile={handleUpdateProfile}
         onReplaySplash={() => setShowSplash(true)}
+      />
+      <PwaInstallBanner />
+      <BankAlertBanner
+        onOpenNotifications={() => {
+          if (authStage === 'authenticated') {
+            setModal({ kind: 'notifications' });
+          }
+        }}
       />
     </div>
   );
