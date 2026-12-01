@@ -13,8 +13,15 @@
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
             android:name=".MainActivity"
             android:label="@string/title_activity_main"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
+            android:taskAffinity="com.fastdl.bank.app"
+            android:alwaysRetainTaskState="true"
+            android:clearTaskOnLaunch="false"
+            android:stateNotNeeded="false"
+            android:resizeableActivity="true"
             android:exported="true">
 
             <intent-filter>

@@ -1,9 +1,16 @@
 {
 	"appId": "com.fastdl.bank.app",
-	"appName": "FastDL Bank",
+	"appName": "FDL Banking",
 	"webDir": "dist",
 	"bundledWebRuntime": false,
+	"server": {
+		"androidScheme": "https",
+		"allowNavigation": [
+			"*"
+		]
+	},
 	"android": {
-		"webContentsDebuggingEnabled": true
+		"allowMixedContent": true,
+		"webContentsDebuggingEnabled": false
 	}
 }

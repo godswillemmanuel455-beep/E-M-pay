@@ -1,5 +1,7 @@
 <svg viewBox="0 0 100 100" width="512" height="512" fill="none" xmlns="http://www.w3.org/2000/svg">
   <circle cx="50" cy="50" r="46" fill="#FFFFFF" />
   <circle cx="50" cy="50" r="39" stroke="#BA7E44" stroke-width="8" />
-  <text x="50" y="58" text-anchor="middle" fill="#1D164B" font-size="22" font-weight="800" font-family="system-ui, -apple-system, sans-serif" letter-spacing="-1.5">FDL</text>
+  <path d="M26.5 39 H40.5 V43.8 H31.8 V48.2 H38.8 V52.8 H31.8 V61 H26.5 Z" fill="#1D164B" />
+  <path fill-rule="evenodd" d="M43 39 H50 C55.8 39 58.6 42.6 58.6 50 C58.6 57.4 55.8 61 50 61 H43 Z M48.3 43.6 V56.4 H49.8 C52.6 56.4 53.6 54.4 53.6 50 C53.6 45.6 52.6 43.6 49.8 43.6 Z" fill="#1D164B" />
+  <path d="M61.2 39 H66.5 V56.2 H74.2 V61 H61.2 Z" fill="#1D164B" />
 </svg>

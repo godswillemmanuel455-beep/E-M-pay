@@ -9,7 +9,6 @@ import {
   Loader2,
   Lock,
   MapPin,
-  MessageCircle,
   Navigation,
   PackageCheck,
   Plus,
@@ -100,6 +99,7 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [selectedStorePhone, setSelectedStorePhone] = useState<string | null>(null);
+  const [detailProduct, setDetailProduct] = useState<MarketplaceProduct | null>(null);
   const [checkoutProduct, setCheckoutProduct] = useState<MarketplaceProduct | null>(null);
   const [orderQty, setOrderQty] = useState(1);
   const [deliveryAddressNote, setDeliveryAddressNote] = useState(profile.address || '');
@@ -119,14 +119,13 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
   const [payError, setPayError] = useState('');
   const [payingSubmitting, setPayingSubmitting] = useState(false);
 
-  // Active WhatsApp-style live location broadcasting order IDs (client watch)
+  // Active live location broadcasting order IDs (client watch)
   const [streamingOrderId, setStreamingOrderId] = useState<string | null>(null);
   const watchStopRef = useRef<(() => void) | null>(null);
   const lastBroadcastMsRef = useRef<number>(0);
 
-  // Vendor Application state
+  // Vendor Application state (No phone number upload)
   const [storeName, setStoreName] = useState('');
-  const [whatsappNumber, setWhatsappNumber] = useState(profile.phone || '');
   const [vendorCategory, setVendorCategory] = useState('Electronics & Gadgets');
   const [businessAddress, setBusinessAddress] = useState(profile.address || '');
   const [businessDescription, setBusinessDescription] = useState('');
@@ -180,7 +179,6 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
   useEffect(() => {
     if (myVendorApp && !storeName) {
       setStoreName(myVendorApp.storeName);
-      setWhatsappNumber(myVendorApp.whatsappNumber);
       setVendorCategory(myVendorApp.category);
       setBusinessAddress(myVendorApp.businessAddress);
       setBusinessDescription(myVendorApp.businessDescription || '');
@@ -447,7 +445,6 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
     try {
       const res = await applyAsVendorApi({
         storeName: storeName.trim(),
-        whatsappNumber: whatsappNumber.trim(),
         category: vendorCategory,
         businessAddress: businessAddress.trim(),
         businessDescription: businessDescription.trim(),
@@ -487,7 +484,6 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
         price: Number(prodPrice),
         stock: Number(prodStock) || 1,
         deliveryNote: prodDeliveryNote.trim(),
-        whatsappNumber: myVendorApp?.whatsappNumber,
         imageDataUrl: prodImageDataUrl,
       });
       if (!res.ok) {
@@ -536,7 +532,7 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FAF7F2] border border-[#BA7E44]/20 text-xs font-bold text-[#9C6230] tabular-nums">
+          <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-[#FAF7F2] border border-[#BA7E44]/20 text-[11px] sm:text-xs font-bold text-[#9C6230] tabular-nums">
             <Wallet className="w-3.5 h-3.5 text-[#BA7E44]" />
             <span>{formatNaira(balance)}</span>
           </div>
@@ -756,9 +752,13 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
                     return (
                       <article
                         key={product.id}
-                        className="bg-white rounded-2xl border border-gray-100 overflow-hidden flex flex-col justify-between shadow-[0_1px_4px_rgba(15,23,42,0.04)]"
+                        className="bg-white rounded-2xl border border-gray-100 overflow-hidden flex flex-col justify-between shadow-[0_1px_4px_rgba(15,23,42,0.04)] hover:border-[#BA7E44]/40 transition-colors"
                       >
-                        <div>
+                        <button
+                          type="button"
+                          onClick={() => setDetailProduct(product)}
+                          className="text-left block w-full"
+                        >
                           <div className="aspect-[4/3] w-full bg-[#FAF7F2] relative overflow-hidden">
                             {product.imageDataUrl ? (
                               <img
@@ -795,24 +795,19 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
                               </span>
                             </div>
                             <div className="text-[11px] text-emerald-700 font-semibold">
-                              Pay from balance after delivery · {product.deliveryNote}
+                              Buy with Balance (Pay on Delivery → Seller Wallet)
                             </div>
                           </div>
-                        </div>
+                        </button>
 
                         <div className="px-3.5 pb-3.5 pt-1 flex items-center gap-2">
-                          <a
-                            href={`https://wa.me/${product.whatsappNumber}?text=${encodeURIComponent(
-                              `Hello ${product.storeName}, I saw "${product.title}" on FastDL Verified Marketplace.`
-                            )}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="h-9 px-3 rounded-xl bg-[#F4F6F8] hover:bg-emerald-50 text-emerald-700 text-xs font-bold inline-flex items-center gap-1 shrink-0"
-                            title="Chat seller on WhatsApp"
+                          <button
+                            type="button"
+                            onClick={() => setDetailProduct(product)}
+                            className="h-9 px-3 rounded-xl bg-[#F4F6F8] hover:bg-gray-200 text-[#1A1D23] text-xs font-bold shrink-0"
                           >
-                            <MessageCircle className="w-3.5 h-3.5" />
-                            <span>WhatsApp</span>
-                          </a>
+                            Details
+                          </button>
                           <button
                             type="button"
                             disabled={isOwn || product.stock <= 0 || frozen}
@@ -982,28 +977,15 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
                           />
 
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                            <div className="flex items-center gap-2">
-                              <a
-                                href={`https://wa.me/${order.vendorWhatsapp}?text=${encodeURIComponent(
-                                  `Hi ${order.storeName}, following up on FastDL Order ${order.id} (${order.productTitle}).`
-                                )}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="h-9 px-3 rounded-xl bg-[#F4F6F8] hover:bg-emerald-50 text-emerald-700 text-xs font-bold inline-flex items-center gap-1"
-                              >
-                                <MessageCircle className="w-3.5 h-3.5" />
-                                Chat Vendor
-                              </a>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void cancelMarketplaceOrderApi(order.id).then(() => loadFeed(true))
-                                }
-                                className="h-9 px-3 rounded-xl bg-gray-100 hover:bg-red-50 text-gray-600 hover:text-red-700 text-xs font-semibold"
-                              >
-                                Cancel
-                              </button>
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void cancelMarketplaceOrderApi(order.id).then(() => loadFeed(true))
+                              }
+                              className="h-9 px-3 rounded-xl bg-gray-100 hover:bg-red-50 text-gray-600 hover:text-red-700 text-xs font-semibold"
+                            >
+                              Cancel Order
+                            </button>
 
                             <button
                               type="button"
@@ -1027,7 +1009,7 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
               )}
             </div>
           ) : (
-            /* SELL / VENDOR HUB TAB (STRICT VERIFICATION GATE) */
+            /* SELL / VENDOR HUB TAB (STRICT VERIFICATION GATE — NO PHONE NUMBER UPLOAD) */
             <div className="space-y-4">
               {!myVendorApp || myVendorApp.status === 'rejected' ? (
                 <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-100 space-y-4">
@@ -1035,10 +1017,10 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
                     <Lock className="w-5 h-5 text-[#9C6230] shrink-0 mt-0.5" />
                     <div className="text-xs text-[#4A3525] space-y-1">
                       <div className="font-bold text-sm text-[#1A1D23]">
-                        Vendor Verification Required Before Uploading Products
+                        Admin Store Approval Required Before Uploading Products
                       </div>
                       <p>
-                        To protect FastDL buyers from scams, product upload stays locked until you apply as a vendor with valid ID, WhatsApp contact, store address, and storefront proof, and an Administrator approves your store.
+                        To prevent scams, product upload stays locked until you apply as a vendor with valid ID, store address, and storefront proof (no phone number upload required), and Admin approves your store. Buyer payments settle directly into your FDL Wallet after delivery.
                       </p>
                       {myVendorApp?.status === 'rejected' && (
                         <p className="text-red-700 font-semibold pt-1">
@@ -1061,20 +1043,6 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
                           onChange={(e) => setStoreName(e.target.value)}
                           placeholder="e.g. Lagos Gadget Hub"
                           className="w-full h-10 px-3 rounded-xl bg-[#F4F6F8] text-sm outline-none focus:ring-2 focus:ring-[#BA7E44]"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-gray-600 mb-1">
-                          WhatsApp Business Number *
-                        </label>
-                        <input
-                          type="tel"
-                          required
-                          value={whatsappNumber}
-                          onChange={(e) => setWhatsappNumber(e.target.value)}
-                          placeholder="08012345678"
-                          className="w-full h-10 px-3 rounded-xl bg-[#F4F6F8] text-sm font-mono-tabular outline-none focus:ring-2 focus:ring-[#BA7E44]"
                         />
                       </div>
 
@@ -1241,7 +1209,7 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
                     Vendor Verification Under Admin Review
                   </h3>
                   <p className="text-xs text-gray-600 max-w-md mx-auto leading-relaxed">
-                    We received your proof documents for <strong>{myVendorApp.storeName}</strong> (WhatsApp: +{myVendorApp.whatsappNumber}). To keep FastDL scam-free, the Product Upload page stays locked until Admin approves your store.
+                    We received your proof documents for <strong>{myVendorApp.storeName}</strong>. To keep FDL Marketplace scam-free, the Product Upload page stays locked until Admin approves your store.
                   </p>
                   <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-50 text-amber-800 text-xs font-bold">
                     <Lock className="w-3.5 h-3.5" />
@@ -1261,7 +1229,7 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
                           Verified Store Unlocked: {myVendorApp.storeName}
                         </div>
                         <div className="text-xs text-gray-500">
-                          WhatsApp +{myVendorApp.whatsappNumber} · {myVendorApp.businessAddress}
+                          {myVendorApp.businessAddress} · Buyer payments credit directly to your FDL Wallet
                         </div>
                       </div>
                     </div>
@@ -1452,7 +1420,10 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
                                     {ord.quantity}x {ord.productTitle} · {formatNaira(ord.totalAmount)}
                                   </div>
                                   <div className="text-[11px] text-gray-600 mt-0.5">
-                                    Buyer: <strong>{ord.buyerName}</strong> ({ord.buyerPhoneDisplay})
+                                    Buyer: <strong>{ord.buyerName}</strong> ·{' '}
+                                    {ord.status === 'delivered_paid'
+                                      ? 'Credited to your FDL Wallet ✅'
+                                      : 'Pays into your FDL Wallet on delivery'}
                                   </div>
                                   <div className="text-[11px] text-gray-500">
                                     Note: {ord.deliveryAddressNote}
@@ -1725,6 +1696,22 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
                 </span>
               </label>
 
+              <div className="rounded-2xl bg-[#FAF7F2] border border-[#BA7E44]/20 p-3 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-gray-600">Your FDL Wallet Balance</span>
+                  <span className="font-bold tabular-nums text-[#1A1D23]">{formatNaira(balance)}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-gray-600">Pay to {checkoutProduct.storeName}&apos;s Wallet</span>
+                  <span className="font-extrabold tabular-nums text-[#BA7E44]">
+                    {formatNaira(checkoutProduct.price * orderQty)}
+                  </span>
+                </div>
+                <p className="text-[11px] text-emerald-800 font-medium pt-0.5">
+                  ₦0 deducted now — when you confirm delivery with your 4-digit PIN, {formatNaira(checkoutProduct.price * orderQty)} transfers directly from your FDL Balance into {checkoutProduct.storeName}&apos;s FDL Wallet.
+                </p>
+              </div>
+
               <div className="flex items-center justify-between pt-1 border-t border-gray-100">
                 <div>
                   <div className="text-[11px] text-gray-500">Pay After Delivery</div>
@@ -1742,6 +1729,103 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
               </div>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Product Detail Quick-View Modal */}
+      {detailProduct && (
+        <div className="fixed inset-0 z-[58] bg-slate-900/50 flex items-center justify-center p-3 overflow-y-auto">
+          <div className="w-full max-w-md my-auto bg-white rounded-3xl shadow-2xl border border-gray-200 overflow-hidden">
+            <div className="relative aspect-[4/3] bg-[#FAF7F2]">
+              {detailProduct.imageDataUrl ? (
+                <img
+                  src={detailProduct.imageDataUrl}
+                  alt={detailProduct.title}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-[#BA7E44]">
+                  <ShoppingBag className="w-12 h-12" />
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setDetailProduct(null)}
+                aria-label="Close product details"
+                className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/95 shadow flex items-center justify-center text-[#1A1D23]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-white/95 text-[11px] font-bold text-[#1A1D23] flex items-center gap-1 shadow">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                Admin Verified Store
+              </span>
+            </div>
+            <div className="p-4 space-y-3">
+              <div>
+                <div className="text-[11px] font-semibold text-gray-500">
+                  {detailProduct.storeName} · {detailProduct.category}
+                </div>
+                <h3 className="text-base font-extrabold text-[#1A1D23] mt-0.5">
+                  {detailProduct.title}
+                </h3>
+                <div className="mt-1 flex items-center justify-between">
+                  <span className="text-lg font-extrabold text-[#BA7E44] tabular-nums">
+                    {formatNaira(detailProduct.price)}
+                  </span>
+                  <span className="text-xs font-semibold text-gray-500">
+                    {detailProduct.stock} available in stock
+                  </span>
+                </div>
+              </div>
+
+              <p className="text-xs text-gray-600 leading-relaxed">{detailProduct.description}</p>
+
+              <div className="rounded-2xl bg-[#FAF7F2] border border-[#BA7E44]/20 p-3 space-y-1.5 text-[11.5px] text-[#4A3525]">
+                <div className="font-bold text-[#1A1D23] flex items-center gap-1.5">
+                  <Wallet className="w-3.5 h-3.5 text-[#BA7E44]" />
+                  How Buying With Your FDL Balance Works
+                </div>
+                <p>1. Place order &amp; share your live GPS delivery location (₦0 charged upfront).</p>
+                <p>2. Vendor delivers directly to your pinned location for physical inspection.</p>
+                <p>3. Confirm delivery with your 4-digit PIN — funds transfer instantly from your FDL Balance into {detailProduct.storeName}&apos;s FDL Wallet.</p>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setDetailProduct(null)}
+                  className="h-10 px-4 rounded-xl bg-[#F4F6F8] text-xs font-bold text-gray-700"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    detailProduct.vendorPhone === profile.normalizedPhone ||
+                    detailProduct.stock <= 0 ||
+                    frozen
+                  }
+                  onClick={() => {
+                    const target = detailProduct;
+                    setDetailProduct(null);
+                    setCheckoutProduct(target);
+                    setOrderQty(1);
+                    setLocationConsentAccepted(false);
+                    setCheckoutCoords(null);
+                    void handleCaptureCheckoutGps();
+                  }}
+                  className="flex-1 h-10 rounded-xl bg-[#BA7E44] hover:bg-[#9C6230] disabled:opacity-50 text-white text-xs font-bold"
+                >
+                  {detailProduct.vendorPhone === profile.normalizedPhone
+                    ? 'Your Listing'
+                    : detailProduct.stock <= 0
+                    ? 'Out of Stock'
+                    : 'Order · Pay from Balance on Delivery'}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1763,15 +1847,24 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
               </button>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-[#FAF7F2] space-y-1">
+            <div className="p-3.5 rounded-2xl bg-[#FAF7F2] space-y-1.5">
               <div className="text-xs text-gray-600">
-                Releasing payment to <strong>{payingOrder.storeName}</strong>
+                Direct Wallet Settlement → <strong>{payingOrder.storeName}</strong>&apos;s FDL Wallet
               </div>
               <div className="text-xl font-extrabold text-[#1A1D23] tabular-nums">
                 {formatNaira(payingOrder.totalAmount)}
               </div>
-              <div className="text-[11px] text-gray-500 tabular-nums">
-                Your FastDL Balance: {formatNaira(balance)}
+              <div className="flex items-center justify-between text-[11px] text-gray-600 tabular-nums pt-1 border-t border-[#BA7E44]/15">
+                <span>Current FDL Balance:</span>
+                <span className="font-bold text-[#1A1D23]">{formatNaira(balance)}</span>
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-gray-600 tabular-nums">
+                <span>Balance After Payment:</span>
+                <span className={`font-bold ${balance >= payingOrder.totalAmount ? 'text-emerald-700' : 'text-red-600'}`}>
+                  {balance >= payingOrder.totalAmount
+                    ? formatNaira(balance - payingOrder.totalAmount)
+                    : 'Insufficient Balance'}
+                </span>
               </div>
             </div>
 
@@ -1803,13 +1896,13 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
 
             <button
               type="submit"
-              disabled={payingSubmitting || payPin.length !== 4}
+              disabled={payingSubmitting || payPin.length !== 4 || balance < payingOrder.totalAmount}
               className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-bold flex items-center justify-center gap-2"
             >
               {payingSubmitting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  Paying Vendor...
+                  Paying Vendor Wallet...
                 </>
               ) : (
                 `Pay ${formatNaira(payingOrder.totalAmount)} from Balance`

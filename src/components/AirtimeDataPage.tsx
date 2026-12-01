@@ -36,6 +36,7 @@ import {
   normalizeToNigerian11,
 } from '../utils/nigerianTelecom';
 import { verifyPhoneFingerprint } from '../utils/biometric';
+import { FaceLivenessModal } from './FaceLivenessModal';
 
 interface AirtimeDataPageProps {
   mode: 'airtime' | 'data';
@@ -64,11 +65,15 @@ interface AirtimeDataPageProps {
     idempotencyKey?: string;
     stepUpChallengeId?: string;
     stepUpOtpCode?: string;
+    faceSignature?: number[];
+    livenessPassed?: boolean;
   }) => Promise<{
     error?: string;
     transaction?: Transaction;
     vtuWalletUnfunded?: boolean;
     requiresStepUp?: boolean;
+    requiresFaceLiveness?: boolean;
+    hasEnrolledFace?: boolean;
     riskScore?: number;
     riskSignals?: string[];
     challengeId?: string;
@@ -223,8 +228,10 @@ export const AirtimeDataPage: React.FC<AirtimeDataPageProps> = ({
     maskedEmail: string;
     reason: string;
     otpCode?: string;
+    requiresFaceLiveness?: boolean;
   } | null>(null);
   const [stepUpOtp, setStepUpOtp] = useState('');
+  const [showFaceStepUpModal, setShowFaceStepUpModal] = useState(false);
 
   const phoneInfo = useMemo(() => identifyNigerianPhone(phoneInput), [phoneInput]);
 
@@ -398,6 +405,8 @@ export const AirtimeDataPage: React.FC<AirtimeDataPageProps> = ({
   const buildBillPayload = (pinToUse: string, extra?: {
     stepUpChallengeId?: string;
     stepUpOtpCode?: string;
+    faceSignature?: number[];
+    livenessPassed?: boolean;
   }) => {
     const carrierTitle = activeCarrier.name.replace(' Nigeria', '');
     const title =
@@ -429,15 +438,16 @@ export const AirtimeDataPage: React.FC<AirtimeDataPageProps> = ({
   const applyBillResult = (
     res: Awaited<ReturnType<AirtimeDataPageProps['onPayBill']>>
   ) => {
-    if (res.requiresStepUp && res.challengeId) {
-      setStepUpState({
-        challengeId: res.challengeId,
-        maskedEmail: res.maskedEmail || profile.email,
+    if (res.requiresStepUp && (res.challengeId || res.requiresFaceLiveness)) {
+      setStepUpState((prev) => ({
+        challengeId: res.challengeId || prev?.challengeId || '',
+        maskedEmail: res.maskedEmail || prev?.maskedEmail || profile.email,
         reason: res.reason || 'Security verification required',
-        otpCode: res.otpCode,
-      });
+        otpCode: res.otpCode || prev?.otpCode,
+        requiresFaceLiveness: Boolean(res.requiresFaceLiveness || res.hasEnrolledFace),
+      }));
       setStepUpOtp('');
-      setCheckoutError(res.error || 'Enter the 6-digit security code sent to your email.');
+      setCheckoutError(res.error || 'Verify with AI Face Scan or enter the 6-digit security code.');
       return;
     }
 
@@ -1373,8 +1383,21 @@ export const AirtimeDataPage: React.FC<AirtimeDataPageProps> = ({
                   Security Check Required ({stepUpState.reason})
                 </div>
                 <p className="text-[11.5px] text-[#78350F]">
-                  Enter the 6-digit verification code for <strong>{stepUpState.maskedEmail}</strong>.
+                  {stepUpState.requiresFaceLiveness
+                    ? `Verify with AI Face Scan or enter the 6-digit code for ${stepUpState.maskedEmail}.`
+                    : `Enter the 6-digit verification code for ${stepUpState.maskedEmail}.`}
                 </p>
+                {stepUpState.requiresFaceLiveness && (
+                  <button
+                    type="button"
+                    disabled={paying}
+                    onClick={() => setShowFaceStepUpModal(true)}
+                    className="w-full h-10 rounded-xl bg-[#1D164B] hover:bg-[#130E36] text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-[#BA7E44]" />
+                    Verify with AI Face Scan (Turn Left / Right)
+                  </button>
+                )}
                 {stepUpState.otpCode && (
                   <div className="flex items-center justify-between gap-2 rounded-xl bg-white border border-[#FDE68A] px-3 py-2">
                     <div className="text-xs font-semibold text-[#78350F]">
@@ -1491,6 +1514,38 @@ export const AirtimeDataPage: React.FC<AirtimeDataPageProps> = ({
           </form>
         </div>
       )}
+      <FaceLivenessModal
+        open={showFaceStepUpModal}
+        mode="verify"
+        title="AI Security Face Check"
+        subtitle="Turn left, turn right, and look straight to approve payment"
+        allowOtpFallback={true}
+        onUseOtpFallback={() => setShowFaceStepUpModal(false)}
+        onCancel={() => setShowFaceStepUpModal(false)}
+        onSuccess={async ({ faceSignature, livenessPassed }) => {
+          setShowFaceStepUpModal(false);
+          const effectivePin =
+            pinInput.length === 4 ? pinInput : canUseBiometricPay ? 'BIOMETRIC_VERIFIED' : '';
+          if (!effectivePin) {
+            setCheckoutError('Enter your 4-digit PIN first, then verify your face.');
+            return;
+          }
+          setPaying(true);
+          setCheckoutError('');
+          try {
+            const res = await onPayBill(
+              buildBillPayload(effectivePin, {
+                stepUpChallengeId: stepUpState?.challengeId || undefined,
+                faceSignature,
+                livenessPassed,
+              })
+            );
+            applyBillResult(res);
+          } finally {
+            setPaying(false);
+          }
+        }}
+      />
     </div>
   );
 };

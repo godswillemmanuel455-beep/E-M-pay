@@ -27,11 +27,14 @@ import {
   type QrResolvedRecipient,
 } from '../utils/authApi';
 import { verifyPhoneFingerprint } from '../utils/biometric';
+import { FaceLivenessModal } from './FaceLivenessModal';
 
 interface QrTransferResult {
   error?: string;
   transaction?: Transaction;
   requiresStepUp?: boolean;
+  requiresFaceLiveness?: boolean;
+  hasEnrolledFace?: boolean;
   challengeId?: string;
   maskedEmail?: string;
   reason?: string;
@@ -52,6 +55,8 @@ interface QrPayModalProps {
     idempotencyKey?: string;
     stepUpChallengeId?: string;
     stepUpOtpCode?: string;
+    faceSignature?: number[];
+    livenessPassed?: boolean;
   }) => Promise<QrTransferResult>;
   onCompleteReceipt: (tx: Transaction) => void;
 }
@@ -94,8 +99,10 @@ export const QrPayModal: React.FC<QrPayModalProps> = ({
     challengeId: string;
     maskedEmail: string;
     reason: string;
+    requiresFaceLiveness?: boolean;
   } | null>(null);
   const [stepUpOtp, setStepUpOtp] = useState('');
+  const [showFaceStepUpModal, setShowFaceStepUpModal] = useState(false);
 
   const qrPayloadString = `FASTDL_PAY|${profile.accountNumber}|${profile.normalizedPhone}|${profile.fullName}`;
 
@@ -280,14 +287,17 @@ export const QrPayModal: React.FC<QrPayModalProps> = ({
           : {}),
       });
 
-      if (res.requiresStepUp && res.challengeId) {
-        setStepUpState({
-          challengeId: res.challengeId,
-          maskedEmail: res.maskedEmail || profile.email,
+      if (res.requiresStepUp && (res.challengeId || res.requiresFaceLiveness)) {
+        setStepUpState((prev) => ({
+          challengeId: res.challengeId || prev?.challengeId || '',
+          maskedEmail: res.maskedEmail || prev?.maskedEmail || profile.email,
           reason: res.reason || 'Security verification required',
-        });
+          requiresFaceLiveness: Boolean(res.requiresFaceLiveness || res.hasEnrolledFace),
+        }));
         setStepUpOtp('');
-        setPayError(res.error || 'Enter the 6-digit verification code sent to your email.');
+        setPayError(
+          res.error || 'Verify with AI Face Scan or enter the 6-digit email verification code.'
+        );
         return;
       }
 
@@ -594,9 +604,20 @@ export const QrPayModal: React.FC<QrPayModalProps> = ({
               {stepUpState && (
                 <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
                   <div className="text-xs font-bold text-amber-900">
-                    Email Verification Code Sent to {stepUpState.maskedEmail}
+                    Security Check Required · {stepUpState.maskedEmail}
                   </div>
                   <p className="text-[11px] text-amber-800">{stepUpState.reason}</p>
+                  {stepUpState.requiresFaceLiveness && (
+                    <button
+                      type="button"
+                      disabled={paying}
+                      onClick={() => setShowFaceStepUpModal(true)}
+                      className="w-full h-10 rounded-xl bg-[#1D164B] hover:bg-[#130E36] text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                    >
+                      <ShieldCheck className="w-4 h-4 text-[#BA7E44]" />
+                      Verify with AI Face Scan (Turn Left / Right)
+                    </button>
+                  )}
                   <input
                     type="text"
                     inputMode="numeric"
@@ -608,6 +629,46 @@ export const QrPayModal: React.FC<QrPayModalProps> = ({
                   />
                 </div>
               )}
+
+              <FaceLivenessModal
+                open={showFaceStepUpModal}
+                mode="verify"
+                title="AI Security Face Check"
+                subtitle="Turn left, turn right, and look straight to approve QR pay"
+                allowOtpFallback={true}
+                onUseOtpFallback={() => setShowFaceStepUpModal(false)}
+                onCancel={() => setShowFaceStepUpModal(false)}
+                onSuccess={async ({ faceSignature, livenessPassed }) => {
+                  setShowFaceStepUpModal(false);
+                  if (!recipient || !/^\d{4}$/.test(pinInput)) {
+                    setPayError('Enter your 4-digit PIN to complete verification.');
+                    return;
+                  }
+                  setPaying(true);
+                  setPayError('');
+                  try {
+                    const res = await onEmPayTransfer({
+                      recipientIdentifier: recipient.accountNumber,
+                      amount: Number(amountInput),
+                      note: noteInput.trim() || `QR Pay to ${recipient.firstName}`,
+                      pin: pinInput,
+                      idempotencyKey: generateIdempotencyKey('qr'),
+                      stepUpChallengeId: stepUpState?.challengeId || undefined,
+                      faceSignature,
+                      livenessPassed,
+                    });
+                    if (res.error || !res.transaction) {
+                      setPayError(res.error || 'Could not complete QR transfer.');
+                      return;
+                    }
+                    setStepUpState(null);
+                    setStepUpOtp('');
+                    onCompleteReceipt(res.transaction);
+                  } finally {
+                    setPaying(false);
+                  }
+                }}
+              />
 
               {payError && (
                 <div className="p-3 rounded-xl bg-red-50 border border-red-100 text-xs text-red-700 flex items-start gap-2">

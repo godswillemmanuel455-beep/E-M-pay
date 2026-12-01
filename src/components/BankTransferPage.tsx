@@ -45,12 +45,15 @@ import {
 } from '../utils/authApi';
 import { verifyPhoneFingerprint } from '../utils/biometric';
 import { dispatchPhoneNotification } from '../utils/phoneNotifications';
+import { FaceLivenessModal } from './FaceLivenessModal';
 import { OPayLogo } from './OPayLogo';
 
 interface TransferActionResult {
   error?: string;
   transaction?: Transaction;
   requiresStepUp?: boolean;
+  requiresFaceLiveness?: boolean;
+  hasEnrolledFace?: boolean;
   riskScore?: number;
   riskSignals?: string[];
   challengeId?: string;
@@ -365,8 +368,10 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
     maskedEmail: string;
     reason: string;
     otpCode?: string;
+    requiresFaceLiveness?: boolean;
   } | null>(null);
   const [stepUpOtp, setStepUpOtp] = useState('');
+  const [showFaceStepUpModal, setShowFaceStepUpModal] = useState(false);
   const idempotencyKeyRef = useRef<string>('');
 
   const [banksDirectory, setBanksDirectory] = useState<BankDirectoryItem[]>(DEFAULT_OTHER_BANKS);
@@ -1059,15 +1064,21 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
       .join(' ');
 
     const applyTransferResponse = (res: TransferActionResult) => {
-      if (res.requiresStepUp && res.challengeId) {
-        setStepUpState({
-          challengeId: res.challengeId,
-          maskedEmail: res.maskedEmail || profile.email,
+      if (res.requiresStepUp && (res.challengeId || res.requiresFaceLiveness)) {
+        setStepUpState((prev) => ({
+          challengeId: res.challengeId || prev?.challengeId || '',
+          maskedEmail: res.maskedEmail || prev?.maskedEmail || profile.email,
           reason: res.reason || 'Additional security verification required',
-          otpCode: res.otpCode,
-        });
+          otpCode: res.otpCode || prev?.otpCode,
+          requiresFaceLiveness: Boolean(res.requiresFaceLiveness || res.hasEnrolledFace),
+        }));
         setStepUpOtp('');
-        setFormError(res.error || 'Enter the 6-digit security verification code to proceed.');
+        setFormError(
+          res.error ||
+            (res.requiresFaceLiveness
+              ? 'Complete AI Face Verification or enter the 6-digit security code.'
+              : 'Enter the 6-digit security verification code to proceed.')
+        );
         if (res.otpCode) {
           void dispatchPhoneNotification({
             title: 'Transfer Security Code 🔐',
@@ -2699,8 +2710,21 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
                   <span>Security Check Required ({stepUpState.reason})</span>
                 </div>
                 <p className="text-[11.5px] text-[#78350F]">
-                  Enter the 6-digit verification code for <strong>{stepUpState.maskedEmail}</strong>.
+                  {stepUpState.requiresFaceLiveness
+                    ? `Verify with AI Face Liveness or enter the 6-digit code sent to ${stepUpState.maskedEmail}.`
+                    : `Enter the 6-digit verification code for ${stepUpState.maskedEmail}.`}
                 </p>
+                {stepUpState.requiresFaceLiveness && (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => setShowFaceStepUpModal(true)}
+                    className="w-full h-10 rounded-xl bg-[#1D164B] hover:bg-[#130E36] text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-[#BA7E44]" />
+                    Verify with AI Face Scan (Turn Left / Right)
+                  </button>
+                )}
                 {stepUpState.otpCode && (
                   <div className="flex items-center justify-between gap-2 rounded-xl bg-white border border-[#FDE68A] px-3 py-2">
                     <div className="text-xs font-semibold text-[#78350F]">
@@ -2812,6 +2836,68 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
           </form>
         </div>
       )}
+      <FaceLivenessModal
+        open={showFaceStepUpModal}
+        mode="verify"
+        title="AI Security Face Check"
+        subtitle="Turn left, turn right, and look straight to approve transfer"
+        allowOtpFallback={true}
+        onUseOtpFallback={() => setShowFaceStepUpModal(false)}
+        onCancel={() => setShowFaceStepUpModal(false)}
+        onSuccess={async ({ faceSignature, livenessPassed }) => {
+          setShowFaceStepUpModal(false);
+          const effectivePin =
+            pin === 'BIOMETRIC_VERIFIED' || /^\d{4}$/.test(pin) ? pin : 'BIOMETRIC_VERIFIED';
+          const num = Number(amount);
+          const combinedNote = [selectedCategory ? `[${selectedCategory}]` : '', note.trim()]
+            .filter(Boolean)
+            .join(' ');
+          setSubmitting(true);
+          setFormError('');
+          try {
+            let res: TransferActionResult;
+            if (isEmPayMode && onEmPayTransfer) {
+              res = await onEmPayTransfer({
+                recipientIdentifier: emVerifiedAccount?.accountNumber ?? accountNumber,
+                amount: num,
+                note: combinedNote || undefined,
+                pin: effectivePin,
+                idempotencyKey: idempotencyKeyRef.current || generateIdempotencyKey('wallet_trf'),
+                stepUpChallengeId: stepUpState?.challengeId || undefined,
+                faceSignature,
+                livenessPassed,
+              });
+            } else {
+              res = await onTransfer({
+                recipientName: recipientName.trim().toUpperCase(),
+                accountNumber,
+                bankName: selectedBank,
+                bankCode: selectedBankCode || undefined,
+                amount: num,
+                note: combinedNote || undefined,
+                pin: effectivePin,
+                idempotencyKey: idempotencyKeyRef.current || generateIdempotencyKey('bank_trf'),
+                stepUpChallengeId: stepUpState?.challengeId || undefined,
+                faceSignature,
+                livenessPassed,
+              });
+            }
+            if (res.transaction) {
+              setReviewStage('none');
+              setStepUpState(null);
+              setStepUpOtp('');
+              setCompletedTx(res.transaction);
+              setNicknameDraft(res.transaction.counterparty);
+              setSavedNickname('');
+              setStep('success');
+            } else if (res.error) {
+              setFormError(res.error);
+            }
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+      />
     </div>
   );
 };

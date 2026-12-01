@@ -28,6 +28,7 @@ import {
   verifyOtpApi,
 } from '../utils/authApi';
 import { dispatchPhoneNotification } from '../utils/phoneNotifications';
+import { FaceLivenessModal } from './FaceLivenessModal';
 import { OPayWordmark } from './OPayLogo';
 import type { UserSettingsPreferences } from '../types/banking';
 
@@ -206,6 +207,8 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
   const [copiedVa, setCopiedVa] = useState(false);
   const [signupError, setSignupError] = useState('');
   const [createdAccount, setCreatedAccount] = useState<BackendAccountPayload | null>(null);
+  const [showSignupFaceModal, setShowSignupFaceModal] = useState(false);
+  const [signupFaceSignature, setSignupFaceSignature] = useState<number[] | null>(null);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -592,6 +595,9 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
         ...(cleanId.length === 11
           ? { idType, idNumber: cleanId, consentAccepted: true }
           : { consentAccepted: false }),
+        ...(signupFaceSignature
+          ? { faceSignature: signupFaceSignature, livenessMeta: { livenessPassed: true } }
+          : {}),
       });
       if (!ok || !data.account) {
         setSignupError(data.error || 'Could not create account.');
@@ -1711,6 +1717,35 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
               </div>
             </div>
 
+            {/* Optional OPay-style AI Face Liveness Verification */}
+            <div className="rounded-2xl bg-[#FAF7F2] border border-[#BA7E44]/25 p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-bold text-[#1A1D23] flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-[#BA7E44]" />
+                  AI Face Liveness Verification (Optional)
+                </div>
+                {signupFaceSignature ? (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10.5px] font-bold">
+                    Enrolled ✓
+                  </span>
+                ) : (
+                  <span className="text-[10.5px] font-semibold text-gray-500">Recommended</span>
+                )}
+              </div>
+              <p className="text-[11px] text-gray-600 leading-snug">
+                Guided AI voice scan (turn head left, right, hold straight) to protect high-value transfers.
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowSignupFaceModal(true)}
+                className="w-full h-10 rounded-xl bg-white border border-[#BA7E44]/35 hover:bg-[#F5EBDD] text-[#9C6230] text-xs font-bold transition-colors"
+              >
+                {signupFaceSignature
+                  ? 'Re-Scan Face Liveness'
+                  : 'Start AI Voice Face Verification'}
+              </button>
+            </div>
+
             {signupError && <p className="text-xs font-medium text-red-500">{signupError}</p>}
 
             <button
@@ -1730,6 +1765,18 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
           </form>
         )}
       </div>
+
+      <FaceLivenessModal
+        open={showSignupFaceModal}
+        mode="enroll"
+        title="AI Face Verification Setup"
+        subtitle="Listen & follow: center, turn left, turn right"
+        onCancel={() => setShowSignupFaceModal(false)}
+        onSuccess={({ faceSignature }) => {
+          setSignupFaceSignature(faceSignature);
+          setShowSignupFaceModal(false);
+        }}
+      />
 
       <div />
     </div>

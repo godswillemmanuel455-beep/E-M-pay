@@ -4,6 +4,7 @@ import {
   Archive,
   Bell,
   BookCheck,
+  Camera,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -38,12 +39,14 @@ import { formatNaira } from '../data/initialState';
 import type { ModalType, UserProfile, UserSettingsPreferences } from '../types/banking';
 import { OPayLogo, OPayWordmark } from './OPayLogo';
 import { FingerprintSetupModal } from './FingerprintSetupModal';
+import { FaceLivenessModal } from './FaceLivenessModal';
 import type { BackendAccountPayload } from './AuthScreens';
 import { getCachedDeviceIdentity } from '../utils/deviceTrust';
 import { speakPaymentReceived } from '../utils/aiVoice';
 import {
   changePinApi,
   closeAccountApi,
+  enrollFaceIdApi,
   removeTrustedDeviceApi,
   saveSecurityQuestionsApi,
   SUPPORT_EMAIL,
@@ -123,6 +126,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   // Fingerprint setup modal visibility & live phone sensor status
   const [showFingerprintSetup, setShowFingerprintSetup] = useState(false);
   const [testingFingerprint, setTestingFingerprint] = useState(false);
+
+  // AI Voice-Guided Face Liveness modal state
+  const [faceModalMode, setFaceModalMode] = useState<'enroll' | 'verify' | null>(null);
+  const [savingFace, setSavingFace] = useState(false);
 
   // Trusted Devices state
   const [removingDeviceId, setRemovingDeviceId] = useState<string | null>(null);
@@ -1542,6 +1549,63 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
 
 
+              {/* OPay-Style AI Voice Face Liveness Verification */}
+              <div className="bg-white rounded-[16px] p-4 space-y-3 shadow-[0_1px_4px_rgba(15,23,42,0.03)]">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Camera className="w-4 h-4 text-[#BA7E44]" />
+                    <span className="text-[14.5px] font-bold text-[#1A1D23]">
+                      AI Voice Face Verification
+                    </span>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                      faceVerification?.enrolled
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : 'bg-amber-50 text-amber-800'
+                    }`}
+                  >
+                    {faceVerification?.enrolled ? 'Enrolled' : 'Not Set Up'}
+                  </span>
+                </div>
+                <p className="text-xs text-gray-500 leading-relaxed">
+                  Interactive head-turn liveness (center, turn left, turn right) with AI voice
+                  guidance to protect transfers and high-risk approvals.
+                </p>
+                {faceVerification?.enrolled && faceVerification.enrolledAt && (
+                  <div className="text-[11px] font-medium text-emerald-700 bg-emerald-50/70 rounded-xl px-3 py-2">
+                    Active Face ID enrolled on{' '}
+                    {new Date(faceVerification.enrolledAt).toLocaleDateString()}
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={savingFace}
+                    onClick={() => setFaceModalMode('enroll')}
+                    className="flex-1 min-w-[160px] h-10 rounded-xl bg-[#BA7E44] hover:bg-[#9E6833] disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    {savingFace
+                      ? 'Saving Face ID...'
+                      : faceVerification?.enrolled
+                        ? 'Update Face Scan'
+                        : 'Enroll AI Face Liveness'}
+                  </button>
+                  {faceVerification?.enrolled && (
+                    <button
+                      type="button"
+                      disabled={savingFace}
+                      onClick={() => setFaceModalMode('verify')}
+                      className="px-3.5 h-10 rounded-xl bg-[#FDF8F3] hover:bg-[#F7E8D8] border border-[#E5C9A8] text-[#9E6833] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                      Test Scan
+                    </button>
+                  )}
+                </div>
+              </div>
+
               {/* Trusted Devices Card */}
               <div className="bg-white rounded-[16px] p-4 space-y-3 shadow-[0_1px_4px_rgba(15,23,42,0.03)]">
                 <div className="flex items-center justify-between">
@@ -1736,6 +1800,43 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           onUpdateProfile={onUpdateProfile}
           onClose={() => setShowFingerprintSetup(false)}
           onNotify={onNotify}
+        />
+      )}
+
+      {faceModalMode && (
+        <FaceLivenessModal
+          open={true}
+          mode={faceModalMode}
+          title={
+            faceModalMode === 'enroll'
+              ? 'Enroll AI Voice Face ID'
+              : 'Verify Face Liveness'
+          }
+          subtitle="Follow the voice prompts: center face, turn left, then turn right."
+          onCancel={() => setFaceModalMode(null)}
+          onSuccess={async ({ faceSignature, livenessPassed }) => {
+            const currentMode = faceModalMode;
+            setFaceModalMode(null);
+            if (currentMode === 'enroll') {
+              setSavingFace(true);
+              try {
+                const res = await enrollFaceIdApi({
+                  faceSignature,
+                  livenessPassed,
+                });
+                if (res.ok && res.data?.account) {
+                  onUpdateAccountFromBackend(res.data.account);
+                  onNotify('AI Voice Face Liveness enrolled successfully!');
+                } else {
+                  onNotify(res.data?.error || 'Could not save face enrollment.');
+                }
+              } finally {
+                setSavingFace(false);
+              }
+            } else {
+              onNotify('Head-turn liveness & AI voice check passed!');
+            }
+          }}
         />
       )}
     </div>

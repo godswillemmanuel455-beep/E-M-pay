@@ -19,12 +19,14 @@ export default defineConfig(({mode}) => {
         registerType: 'autoUpdate',
         manifest: {
           id: '/',
-          name: 'FastDL Bank & E&M Pay',
-          short_name: 'FastDL Pay',
-          description: 'Verified Nigerian Digital Bank, E&M Transfers, QR Pay & Verified Marketplace.',
+          name: 'FDL Banking',
+          short_name: 'FDL Banking',
+          description: 'FDL Banking — Fast, secure digital banking with instant transfers, verified marketplace, and savings.',
           theme_color: '#BA7E44',
-          background_color: '#ffffff',
+          background_color: '#FAF7F2',
           display: 'standalone',
+          display_override: ['standalone', 'minimal-ui'],
+          orientation: 'portrait-primary',
           start_url: '/',
           scope: '/',
           icons: [
@@ -40,15 +42,35 @@ export default defineConfig(({mode}) => {
               type: 'image/png',
               purpose: 'any',
             },
+            {
+              src: '/pwa-maskable-512x512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'maskable',
+            },
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
         },
         workbox: {
+          importScripts: ['/push-sw.js'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         },
       }),
+      {
+        name: 'dev-manifest-link',
+        apply: 'serve',
+        transformIndexHtml() {
+          return [
+            {
+              tag: 'link',
+              attrs: { rel: 'manifest', href: '/manifest.webmanifest' },
+              injectTo: 'head',
+            },
+          ];
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

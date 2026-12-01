@@ -1361,10 +1361,29 @@ function computeFaceSimilarity(sigA: number[], sigB: number[]): number {
 }
 
 function verifyLiveFaceForAccount(
-  _acc: StoredAccount,
-  _params: { faceSignature?: unknown; livenessPassed?: unknown }
+  acc: StoredAccount,
+  params: { faceSignature?: unknown; livenessPassed?: unknown }
 ): { ok: true; similarity?: number; enrolledNow?: boolean } | { ok: false; error: string } {
-  return { ok: true, similarity: 1 };
+  const livenessOk = Boolean(params.livenessPassed);
+  if (!livenessOk || !isValidFaceSignature(params.faceSignature)) {
+    return {
+      ok: false,
+      error: 'Complete the guided Turn Left / Turn Right face liveness scan to continue.',
+    };
+  }
+
+  if (!acc.faceVerification?.enrolled || !isValidFaceSignature(acc.faceVerification.signature)) {
+    return { ok: true, similarity: 1, enrolledNow: false };
+  }
+
+  const similarity = computeFaceSimilarity(acc.faceVerification.signature, params.faceSignature);
+  if (similarity < 0.68) {
+    return {
+      ok: false,
+      error: `Face verification confidence (${Math.round(similarity * 100)}%) did not match your enrolled face. Retry in bright lighting or use your 6-digit email code.`,
+    };
+  }
+  return { ok: true, similarity };
 }
 
 function upsertTrustedDevice(acc: StoredAccount, deviceId?: string, deviceLabel?: string): void {
@@ -5536,6 +5555,39 @@ async function startServer() {
 
     if (!store.stepUpChallenges) store.stepUpChallenges = {};
 
+    // OPay-style AI Face Liveness verification path (Turn Left / Turn Right / Steady)
+    if (params.livenessPassed && isValidFaceSignature(params.faceSignature)) {
+      const faceCheck = verifyLiveFaceForAccount(account, {
+        faceSignature: params.faceSignature,
+        livenessPassed: params.livenessPassed,
+      });
+      if (!faceCheck.ok) {
+        return {
+          passed: false,
+          status: 400,
+          requiresStepUp: true,
+          requiresFaceLiveness: Boolean(account.faceVerification?.enrolled),
+          hasEnrolledFace: Boolean(account.faceVerification?.enrolled),
+          riskScore: cappedScore,
+          riskSignals,
+          reason: riskReason,
+          error: faceCheck.error,
+        };
+      }
+      if (params.stepUpChallengeId && store.stepUpChallenges[params.stepUpChallengeId]) {
+        delete store.stepUpChallenges[params.stepUpChallengeId];
+      }
+      appendAiSecurityLog(account, {
+        event: `Suspicious ${params.kind} cleared via AI Face Liveness (${Math.round((faceCheck.similarity ?? 1) * 100)}%)`,
+        riskScore: cappedScore,
+        reasons: riskSignals,
+        deviceLabel: params.deviceLabel,
+        outcome: 'passed',
+      });
+      saveStore(store);
+      return { passed: true };
+    }
+
     // 6-digit Email OTP step-up verification path
     if (params.stepUpChallengeId && params.stepUpOtpCode) {
       const challenge = store.stepUpChallenges[params.stepUpChallengeId];
@@ -5571,6 +5623,8 @@ async function startServer() {
           passed: false,
           status: 400,
           requiresStepUp: true,
+          requiresFaceLiveness: Boolean(account.faceVerification?.enrolled),
+          hasEnrolledFace: Boolean(account.faceVerification?.enrolled),
           riskScore: cappedScore,
           riskSignals,
           challengeId: challenge.id,
@@ -5623,17 +5677,22 @@ async function startServer() {
     });
     saveStore(store);
 
+    const hasEnrolledFace = Boolean(account.faceVerification?.enrolled);
     return {
       passed: false,
       status: 428,
       requiresStepUp: true,
+      requiresFaceLiveness: hasEnrolledFace,
+      hasEnrolledFace,
       riskScore: cappedScore,
       riskSignals,
       challengeId,
       maskedEmail: delivery.maskedEmail,
       reason: riskReason,
       ...(delivery.otpCode ? { otpCode: delivery.otpCode } : {}),
-      error: `Security check triggered (${riskReason}). Enter the 6-digit verification code sent to ${delivery.maskedEmail}.`,
+      error: hasEnrolledFace
+        ? `Security check triggered (${riskReason}). Complete AI Face Verification or enter the 6-digit code sent to ${delivery.maskedEmail}.`
+        : `Security check triggered (${riskReason}). Enter the 6-digit verification code sent to ${delivery.maskedEmail}.`,
     };
   };
 
@@ -12643,7 +12702,7 @@ async function startServer() {
         storesMap.set(prod.vendorPhone, {
           vendorPhone: prod.vendorPhone,
           storeName: prod.storeName,
-          whatsappNumber: prod.whatsappNumber,
+          whatsappNumber: '',
           category: app?.category || prod.category,
           businessAddress: app?.businessAddress || prod.vendorAddress || 'Verified Nigerian Merchant',
           productCount: 1,
@@ -12651,29 +12710,40 @@ async function startServer() {
       }
     }
 
+    const sanitizedPublishedProducts = publishedProducts.map((p) => ({
+      ...p,
+      whatsappNumber: '',
+    }));
+
     const myVendorApplication = callerPhone ? vendorApps[callerPhone] ?? null : null;
     const myProducts = callerPhone
       ? allProducts
           .filter((p) => p.vendorPhone === callerPhone)
+          .map((p) => ({ ...p, whatsappNumber: '' }))
           .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
       : [];
 
     const nowMs = Date.now();
     const expireCheck = (o: StoredMarketplaceOrder): StoredMarketplaceOrder => {
+      const sanitized: StoredMarketplaceOrder = {
+        ...o,
+        buyerPhoneDisplay: '',
+        vendorWhatsapp: '',
+      };
       if (
-        o.liveLocation?.active &&
-        o.liveLocation.expiresAt &&
-        new Date(o.liveLocation.expiresAt).getTime() <= nowMs
+        sanitized.liveLocation?.active &&
+        sanitized.liveLocation.expiresAt &&
+        new Date(sanitized.liveLocation.expiresAt).getTime() <= nowMs
       ) {
         return {
-          ...o,
+          ...sanitized,
           liveLocation: {
-            ...o.liveLocation,
+            ...sanitized.liveLocation,
             active: false,
           },
         };
       }
-      return o;
+      return sanitized;
     };
 
     const myOrdersAsBuyer = callerPhone
@@ -12692,7 +12762,7 @@ async function startServer() {
 
     res.json({
       ok: true,
-      products: publishedProducts,
+      products: sanitizedPublishedProducts,
       stores: Array.from(storesMap.values()),
       myVendorApplication,
       myProducts,
@@ -12725,7 +12795,6 @@ async function startServer() {
     };
 
     const storeName = String(body.storeName ?? '').trim().slice(0, 80);
-    const whatsappDigits = sanitizeWhatsappDigits(String(body.whatsappNumber ?? ''));
     const category = String(body.category ?? 'Electronics & Gadgets').trim().slice(0, 50);
     const businessAddress = String(body.businessAddress ?? '').trim().slice(0, 180);
     const businessDescription = String(body.businessDescription ?? '').trim().slice(0, 400);
@@ -12740,10 +12809,6 @@ async function startServer() {
 
     if (storeName.length < 3) {
       res.status(400).json({ error: 'Enter your official Store or Business Name (min 3 characters).' });
-      return;
-    }
-    if (whatsappDigits.length < 10 || whatsappDigits.length > 15) {
-      res.status(400).json({ error: 'Enter a valid WhatsApp phone number so buyers can reach you.' });
       return;
     }
     if (businessAddress.length < 6) {
@@ -12770,7 +12835,7 @@ async function startServer() {
       normalizedPhone: account.normalizedPhone,
       ownerName: account.profile.fullName || account.profile.firstName,
       storeName,
-      whatsappNumber: whatsappDigits,
+      whatsappNumber: '',
       category,
       businessAddress,
       businessDescription,
@@ -12841,7 +12906,6 @@ async function startServer() {
     const price = Math.round(Number(body.price ?? 0));
     const stock = Math.max(1, Math.min(5000, Math.floor(Number(body.stock ?? 1))));
     const deliveryNote = String(body.deliveryNote ?? 'Same-day / Next-day Pay-on-Delivery').trim().slice(0, 120);
-    const whatsappDigits = sanitizeWhatsappDigits(String(body.whatsappNumber ?? vendorApp.whatsappNumber));
     const imageDataUrl = sanitizeImageDataUrl(body.imageDataUrl);
 
     if (title.length < 3) {
@@ -12867,7 +12931,7 @@ async function startServer() {
       id: `PRD_${Date.now().toString(36).toUpperCase()}_${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
       vendorPhone: account.normalizedPhone,
       storeName: vendorApp.storeName,
-      whatsappNumber: whatsappDigits || vendorApp.whatsappNumber,
+      whatsappNumber: '',
       vendorAddress: vendorApp.businessAddress,
       vendorLat: vendorApp.pickupLat ?? null,
       vendorLng: vendorApp.pickupLng ?? null,
@@ -13002,10 +13066,10 @@ async function startServer() {
       totalAmount,
       buyerPhone: buyer.normalizedPhone,
       buyerName: buyer.profile.fullName || buyer.profile.firstName,
-      buyerPhoneDisplay: buyer.profile.phone,
+      buyerPhoneDisplay: '',
       vendorPhone: product.vendorPhone,
       storeName: product.storeName,
-      vendorWhatsapp: product.whatsappNumber,
+      vendorWhatsapp: '',
       vendorLat: product.vendorLat ?? null,
       vendorLng: product.vendorLng ?? null,
       vendorAddress: product.vendorAddress,
@@ -13568,7 +13632,7 @@ async function startServer() {
       id: `PRD_${Date.now().toString(36).toUpperCase()}_${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
       vendorPhone: vendorApp.normalizedPhone,
       storeName: vendorApp.storeName,
-      whatsappNumber: vendorApp.whatsappNumber,
+      whatsappNumber: '',
       vendorAddress: vendorApp.businessAddress,
       vendorLat: vendorApp.pickupLat ?? null,
       vendorLng: vendorApp.pickupLng ?? null,
@@ -13590,6 +13654,44 @@ async function startServer() {
     saveStore(ctx.store);
     broadcastLiveEvent({ type: 'marketplace_updated' });
     res.json({ ok: true, product });
+  });
+
+  // Admin can permanently delete any marketplace product (approved, pending, or rejected)
+  app.delete('/api/admin/marketplace/products/:productId', async (req, res) => {
+    const ctx = await requireAdminSession(req, res);
+    if (!ctx) return;
+
+    const productId = String(req.params.productId ?? '').trim();
+    const product = ctx.store.marketplaceProducts?.[productId];
+    if (!product) {
+      res.status(404).json({ error: 'Product not found in Marketplace.' });
+      return;
+    }
+
+    delete ctx.store.marketplaceProducts![productId];
+    const vendorAcc = ctx.store.accounts[product.vendorPhone];
+    if (vendorAcc) {
+      if (!vendorAcc.notifications) vendorAcc.notifications = [];
+      vendorAcc.notifications.unshift({
+        id: `not_prd_del_${Date.now()}`,
+        title: 'Product Removed by Marketplace Admin',
+        body: `"${product.title}" was deleted from your store by an administrator (${ctx.adminEmail}).`,
+        time: 'Just now',
+        read: false,
+        category: 'security',
+      });
+    }
+
+    saveStore(ctx.store);
+    broadcastLiveEvent({ type: 'marketplace_updated' });
+    if (vendorAcc) {
+      broadcastLiveEvent({ type: 'account_updated', targetPhone: vendorAcc.normalizedPhone });
+    }
+    res.json({
+      ok: true,
+      deletedProductId: productId,
+      message: `Deleted "${product.title}" permanently from Marketplace.`,
+    });
   });
 
   // Ensure unknown /api/* paths always return JSON instead of SPA HTML
@@ -13614,6 +13716,45 @@ async function startServer() {
   );
 
   if (process.env.NODE_ENV !== 'production') {
+    app.get('/manifest.webmanifest', (_req, res) => {
+      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+      res.json({
+        id: '/',
+        name: 'FDL Banking',
+        short_name: 'FDL Banking',
+        description:
+          'FDL Banking — Fast, secure digital banking with instant transfers, verified marketplace, and savings.',
+        start_url: '/',
+        display: 'standalone',
+        display_override: ['standalone', 'minimal-ui'],
+        orientation: 'portrait-primary',
+        background_color: '#FAF7F2',
+        theme_color: '#BA7E44',
+        lang: 'en',
+        scope: '/',
+        icons: [
+          {
+            src: '/pwa-192x192.png',
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: '/pwa-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: '/pwa-maskable-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+        ],
+      });
+    });
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },

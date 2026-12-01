@@ -2695,7 +2695,7 @@ export async function fetchMarketplaceFeedApi(): Promise<ApiResult<Partial<Marke
 
 export async function applyAsVendorApi(payload: {
   storeName: string;
-  whatsappNumber: string;
+  whatsappNumber?: string;
   category: string;
   businessAddress: string;
   businessDescription: string;
@@ -2949,6 +2949,21 @@ export async function adminDirectPublishProductApi(
   );
   if (remote.available) return remote.result;
   return { ok: false, status: 503, data: { error: 'Unable to publish product.' } };
+}
+
+export async function adminDeleteMarketplaceProductApi(
+  adminToken: string,
+  productId: string
+): Promise<ApiResult<{ deletedProductId?: string; message?: string }>> {
+  const remote = await fetchJsonOnce<{ deletedProductId?: string; message?: string }>(
+    `/api/admin/marketplace/products/${encodeURIComponent(productId)}`,
+    {
+      method: 'DELETE',
+      headers: { 'X-Admin-Token': adminToken },
+    }
+  );
+  if (remote.available) return remote.result;
+  return { ok: false, status: 503, data: { error: 'Unable to delete product right now.' } };
 }
 
 

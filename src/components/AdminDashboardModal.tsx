@@ -47,6 +47,7 @@ import {
   type AdminVtuOverviewResponse,
   adminDecideProductApi,
   adminDecideVendorApi,
+  adminDeleteMarketplaceProductApi,
   adminDirectPublishProductApi,
   adminVerifyDepositApi,
   adminVerifyOutboundTransferApi,
@@ -256,6 +257,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const [mktSubTab, setMktSubTab] = useState<'vendors' | 'products' | 'orders'>('vendors');
   const [mktActionKey, setMktActionKey] = useState<string | null>(null);
   const [mktReasonById, setMktReasonById] = useState<Record<string, string>>({});
+  const [confirmDeleteProductId, setConfirmDeleteProductId] = useState<string | null>(null);
   const [proofLightbox, setProofLightbox] = useState<{ title: string; url: string } | null>(null);
   const [directVendorPhone, setDirectVendorPhone] = useState('');
   const [directTitle, setDirectTitle] = useState('');
@@ -687,6 +689,28 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
             : decision === 'unpublish'
             ? 'Product unpublished from public Marketplace.'
             : 'Product rejected and hidden from public Marketplace.',
+      });
+      await loadOverview(adminToken);
+    } finally {
+      setMktActionKey(null);
+    }
+  };
+
+  const handleDeleteMarketplaceProduct = async (productId: string) => {
+    if (!adminToken || mktActionKey) return;
+    const key = `p_${productId}`;
+    setMktActionKey(key);
+    setNotice(null);
+    try {
+      const res = await adminDeleteMarketplaceProductApi(adminToken, productId);
+      if (!res.ok) {
+        setNotice({ type: 'err', text: res.data.error || 'Unable to delete product.' });
+        return;
+      }
+      setConfirmDeleteProductId(null);
+      setNotice({
+        type: 'ok',
+        text: res.data.message || 'Product deleted permanently from Marketplace.',
       });
       await loadOverview(adminToken);
     } finally {
@@ -3781,10 +3805,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                     </span>
                                   </div>
                                   <div className="text-[11.5px] text-gray-500 mt-1">
-                                    Owner: <strong>{app.ownerName}</strong> ({app.normalizedPhone}) · Category: <strong>{app.category}</strong>
-                                  </div>
-                                  <div className="text-[11.5px] text-gray-500">
-                                    WhatsApp: <span className="font-mono font-semibold text-emerald-700">{app.whatsappNumber}</span> · ID: <strong>{app.idType}</strong> ({app.idNumberMasked})
+                                    Owner: <strong>{app.ownerName}</strong> · Category: <strong>{app.category}</strong> · ID: <strong>{app.idType}</strong> ({app.idNumberMasked})
                                   </div>
                                   <div className="text-[11.5px] text-gray-600 mt-0.5">
                                     Address: {app.businessAddress}
@@ -4095,7 +4116,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                         </span>
                                       </div>
                                       <div className="text-[11.5px] text-gray-500 mt-0.5">
-                                        Store: <strong>{prod.storeName}</strong> ({prod.vendorPhone}) · WhatsApp: {prod.whatsappNumber} · Category: {prod.category}
+                                        Store: <strong>{prod.storeName}</strong> · Category: {prod.category}
                                       </div>
                                     </div>
                                     <div className="text-right">
@@ -4153,10 +4174,41 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                       type="button"
                                       disabled={busy}
                                       onClick={() => void handleDecideProduct(prod.id, 'reject')}
-                                      className="px-3.5 h-8 rounded-full bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold"
+                                      className="px-3.5 h-8 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold"
                                     >
                                       Reject
                                     </button>
+                                    {confirmDeleteProductId === prod.id ? (
+                                      <div className="inline-flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          disabled={busy}
+                                          onClick={() => void handleDeleteMarketplaceProduct(prod.id)}
+                                          className="px-3 h-8 rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                          Confirm Delete
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={busy}
+                                          onClick={() => setConfirmDeleteProductId(null)}
+                                          className="px-2.5 h-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold"
+                                        >
+                                          Cancel
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => setConfirmDeleteProductId(prod.id)}
+                                        className="px-3.5 h-8 rounded-full bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold inline-flex items-center gap-1"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                        Delete
+                                      </button>
+                                    )}
                                   </div>
                                 </div>
                               </div>

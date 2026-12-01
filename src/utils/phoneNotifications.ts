@@ -86,8 +86,8 @@ export async function dispatchPhoneNotification(params: {
       } else if (reg && 'showNotification' in reg) {
         await reg.showNotification(params.title, {
           body: params.body,
-          icon: '/app-logo-192.png',
-          badge: '/app-logo-192.png',
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
           tag,
           vibrate: [180, 90, 180],
         } as unknown as NotificationOptions);

@@ -22,7 +22,6 @@ import { CardsView } from './components/CardsView';
 import { GuestHomeView } from './components/GuestHomeView';
 import { HelpCenterPage } from './components/HelpCenterPage';
 import { HomeDashboard } from './components/HomeDashboard';
-import { PwaInstallBanner } from './components/PwaInstallBanner';
 import { KycVerificationModal } from './components/KycVerificationModal';
 import { LockScreen } from './components/LockScreen';
 import { MarketplacePage } from './components/MarketplacePage';
@@ -1342,7 +1341,6 @@ export default function App() {
         <AnimatePresence>
           <SplashScreen onComplete={() => setShowSplash(false)} />
         </AnimatePresence>
-        <PwaInstallBanner />
         <BankAlertBanner />
       </div>
     );
@@ -1376,7 +1374,6 @@ export default function App() {
             state.profile.preferences?.biometricLoginEnabled !== false
           }
         />
-        <PwaInstallBanner />
         <BankAlertBanner />
       </>
     );
@@ -1438,7 +1435,6 @@ export default function App() {
           onUpdateProfile={handleUpdateProfile}
           onReplaySplash={() => setShowSplash(true)}
         />
-        <PwaInstallBanner />
         <BankAlertBanner />
       </div>
     );
@@ -1939,7 +1935,6 @@ export default function App() {
         onUpdateProfile={handleUpdateProfile}
         onReplaySplash={() => setShowSplash(true)}
       />
-      <PwaInstallBanner />
       <BankAlertBanner
         onOpenNotifications={() => {
           if (authStage === 'authenticated') {

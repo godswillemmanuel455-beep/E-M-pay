@@ -1,12 +1,4 @@
-/* FastDL Bank Service Worker for Phone OS Push Notifications */
-
-self.addEventListener('install', (event) => {
-  self.skipWaiting();
-});
-
-self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
-});
+/* FDL Banking Push & OS Notification Extension loaded by unified /sw.js */
 
 self.addEventListener('message', (event) => {
   const payload = event.data || {};
@@ -14,9 +6,9 @@ self.addEventListener('message', (event) => {
     event.waitUntil(
       self.registration.showNotification(payload.title, {
         body: payload.body || '',
-        icon: '/app-logo-192.png',
-        badge: '/app-logo-192.png',
-        tag: payload.tag || `fastdl_${Date.now()}`,
+        icon: '/pwa-192x192.png',
+        badge: '/pwa-192x192.png',
+        tag: payload.tag || `fdl_${Date.now()}`,
         renotify: true,
         vibrate: [180, 90, 180],
         data: { url: payload.url || '/' },
@@ -26,22 +18,22 @@ self.addEventListener('message', (event) => {
 });
 
 self.addEventListener('push', (event) => {
-  let data = { title: 'FastDL Bank', body: 'New account activity' };
+  let data = { title: 'FDL Banking', body: 'New account activity' };
   try {
     if (event.data) {
       data = event.data.json();
     }
   } catch {
     if (event.data) {
-      data = { title: 'FastDL Bank', body: event.data.text() };
+      data = { title: 'FDL Banking', body: event.data.text() };
     }
   }
   event.waitUntil(
-    self.registration.showNotification(data.title || 'FastDL Bank', {
+    self.registration.showNotification(data.title || 'FDL Banking', {
       body: data.body || '',
-      icon: '/app-logo-192.png',
-      badge: '/app-logo-192.png',
-      tag: data.tag || `fastdl_${Date.now()}`,
+      icon: '/pwa-192x192.png',
+      badge: '/pwa-192x192.png',
+      tag: data.tag || `fdl_${Date.now()}`,
       renotify: true,
       vibrate: [180, 90, 180],
       data: { url: data.url || '/' },
