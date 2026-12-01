@@ -70,6 +70,7 @@ import {
   fetchRewardsPromoApi,
   updateRewardsPromoApi,
   runAdminStampDutyApi,
+  uploadMarketplaceImageApi,
   type PromoOfferCard,
   type RewardsPromoSettings,
   type StampDutySettings,
@@ -267,6 +268,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const [directStock, setDirectStock] = useState('5');
   const [directDeliveryNote, setDirectDeliveryNote] = useState('Same-day city delivery · Pay from balance after inspection');
   const [directImageDataUrl, setDirectImageDataUrl] = useState('');
+  const [uploadingDirectImage, setUploadingDirectImage] = useState(false);
   const [publishingDirect, setPublishingDirect] = useState(false);
 
   // Provider API balance
@@ -720,12 +722,37 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
 
   const handleDirectPublishImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    setUploadingDirectImage(true);
+    setNotice(null);
     try {
-      const dataUrl = await compressImageFileToDataUrl(file);
-      setDirectImageDataUrl(dataUrl);
+      const dataUrl = await compressImageFileToDataUrl(file, 1200, 0.84);
+      const uploaded = await uploadMarketplaceImageApi({
+        imageDataUrl: dataUrl,
+        fileName: file.name,
+        purpose: 'product',
+        adminToken: adminToken ?? undefined,
+      });
+      if (!uploaded.ok || !uploaded.data.url) {
+        setNotice({
+          type: 'err',
+          text: uploaded.data.error || 'Could not upload selected product image.',
+        });
+        return;
+      }
+      setDirectImageDataUrl(uploaded.data.url);
+      setNotice({
+        type: 'ok',
+        text:
+          uploaded.data.storage === 'imagekit'
+            ? 'Product image uploaded to Marketplace CDN.'
+            : 'Product image attached.',
+      });
     } catch {
       setNotice({ type: 'err', text: 'Could not read selected product image.' });
+    } finally {
+      setUploadingDirectImage(false);
     }
   };
 
@@ -4018,16 +4045,34 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                             <label className="text-[11px] font-semibold text-gray-500 block mb-1">
                               Product Image (Optional)
                             </label>
-                            <label className="w-full h-9 px-3 rounded-xl bg-[#F5EBDD] hover:bg-[#EBDDC9] text-[#9C6230] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer">
-                              <Upload className="w-3.5 h-3.5" />
-                              {directImageDataUrl ? 'Photo Attached' : 'Upload Photo'}
-                              <input
-                                type="file"
-                                accept="image/*"
-                                onChange={handleDirectPublishImage}
-                                className="hidden"
-                              />
-                            </label>
+                            <div className="flex items-center gap-2">
+                              <label className="flex-1 h-9 px-3 rounded-xl bg-[#F5EBDD] hover:bg-[#EBDDC9] text-[#9C6230] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer">
+                                {uploadingDirectImage ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Upload className="w-3.5 h-3.5" />
+                                )}
+                                {uploadingDirectImage
+                                  ? 'Uploading...'
+                                  : directImageDataUrl
+                                  ? 'Photo Uploaded'
+                                  : 'Upload Photo'}
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  onChange={handleDirectPublishImage}
+                                  className="hidden"
+                                />
+                              </label>
+                              {directImageDataUrl && (
+                                <img
+                                  src={directImageDataUrl}
+                                  alt="Preview"
+                                  referrerPolicy="no-referrer"
+                                  className="w-9 h-9 rounded-lg object-cover border border-gray-200 shrink-0"
+                                />
+                              )}
+                            </div>
                           </div>
                         </div>
 
@@ -4051,7 +4096,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                         <div className="flex justify-end">
                           <button
                             type="submit"
-                            disabled={publishingDirect}
+                            disabled={publishingDirect || uploadingDirectImage}
                             className="px-4 h-9 rounded-full bg-[#BA7E44] hover:bg-[#9C6230] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5"
                           >
                             {publishingDirect ? (
@@ -4084,6 +4129,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                                     <img
                                       src={prod.imageDataUrl}
                                       alt={prod.title}
+                                      referrerPolicy="no-referrer"
                                       className="w-full h-full object-cover cursor-pointer"
                                       onClick={() =>
                                         setProofLightbox({ title: prod.title, url: prod.imageDataUrl || '' })
@@ -4338,6 +4384,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
               <img
                 src={proofLightbox.url}
                 alt={proofLightbox.title}
+                referrerPolicy="no-referrer"
                 className="max-h-[70vh] w-auto object-contain rounded-xl"
               />
             </div>

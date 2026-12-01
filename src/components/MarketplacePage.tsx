@@ -42,6 +42,7 @@ import {
   placeMarketplaceOrderApi,
   submitMarketplaceProductApi,
   updateMarketplaceOrderLocationApi,
+  uploadMarketplaceImageApi,
 } from '../utils/authApi';
 import type { BackendAccountPayload } from './AuthScreens';
 import {
@@ -145,6 +146,10 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
   const [prodDescription, setProdDescription] = useState('');
   const [prodImageDataUrl, setProdImageDataUrl] = useState('');
   const [submittingProduct, setSubmittingProduct] = useState(false);
+  const [uploadingField, setUploadingField] = useState<'product' | 'vendor_id' | 'vendor_store' | null>(
+    null
+  );
+  const [brokenImageUrls, setBrokenImageUrls] = useState<Record<string, boolean>>({});
 
   const loadFeed = useCallback(async (silent = false) => {
     if (!silent) setRefreshing(true);
@@ -301,17 +306,46 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
 
   const handleFileUpload = async (
     file: File | undefined,
-    setter: (dataUrl: string) => void
+    purpose: 'product' | 'vendor_id' | 'vendor_store',
+    setter: (imageUrl: string) => void
   ) => {
     if (!file) return;
+    setBannerNotice(null);
+    setUploadingField(purpose);
     try {
-      const compressed = await compressImageFileToDataUrl(file, 960, 0.78);
-      setter(compressed);
+      const compressed = await compressImageFileToDataUrl(file, 1200, 0.84);
+      const uploaded = await uploadMarketplaceImageApi({
+        imageDataUrl: compressed,
+        fileName: file.name,
+        purpose,
+      });
+      if (!uploaded.ok || !uploaded.data.url) {
+        setBannerNotice({
+          type: 'err',
+          text: uploaded.data.error || 'Could not upload image. Please try again.',
+        });
+        return;
+      }
+      const nextUrl = uploaded.data.url;
+      setBrokenImageUrls((prev) => {
+        if (!prev[nextUrl]) return prev;
+        const copy = { ...prev };
+        delete copy[nextUrl];
+        return copy;
+      });
+      setter(nextUrl);
+      onNotify(
+        uploaded.data.storage === 'imagekit'
+          ? 'Image uploaded to Marketplace CDN.'
+          : 'Image attached.'
+      );
     } catch (err) {
       setBannerNotice({
         type: 'err',
         text: err instanceof Error ? err.message : 'Could not read selected image.',
       });
+    } finally {
+      setUploadingField((curr) => (curr === purpose ? null : curr));
     }
   };
 
@@ -760,11 +794,18 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
                           className="text-left block w-full"
                         >
                           <div className="aspect-[4/3] w-full bg-[#FAF7F2] relative overflow-hidden">
-                            {product.imageDataUrl ? (
+                            {product.imageDataUrl && !brokenImageUrls[product.imageDataUrl] ? (
                               <img
                                 src={product.imageDataUrl}
                                 alt={product.title}
+                                loading="lazy"
                                 referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setBrokenImageUrls((prev) => ({
+                                    ...prev,
+                                    [product.imageDataUrl!]: true,
+                                  }))
+                                }
                                 className="w-full h-full object-cover"
                               />
                             ) : (
@@ -870,11 +911,27 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
                       className="bg-white rounded-2xl p-4 border border-gray-100 space-y-3"
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm font-bold text-[#1A1D23]">
-                              {order.productTitle}
-                            </span>
+                        <div className="flex items-start gap-3 min-w-0">
+                          {order.productImageDataUrl && !brokenImageUrls[order.productImageDataUrl] && (
+                            <img
+                              src={order.productImageDataUrl}
+                              alt={order.productTitle}
+                              loading="lazy"
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setBrokenImageUrls((prev) => ({
+                                  ...prev,
+                                  [order.productImageDataUrl!]: true,
+                                }))
+                              }
+                              className="w-12 h-12 rounded-xl object-cover border border-gray-100 shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-bold text-[#1A1D23]">
+                                {order.productTitle}
+                              </span>
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
                                 order.status === 'delivered_paid'
@@ -901,6 +958,7 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
                           </div>
                           <div className="text-xs text-gray-600 mt-0.5">
                             Drop-off note: {order.deliveryAddressNote}
+                          </div>
                           </div>
                         </div>
 
@@ -1132,48 +1190,78 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
                     {/* Proof Documents Uploads */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <label className="p-3 rounded-xl border border-dashed border-gray-300 bg-[#F8FAFC] hover:bg-[#FAF7F2] cursor-pointer block">
-                        <div className="flex items-center gap-2 text-xs font-bold text-[#1A1D23]">
-                          <Upload className="w-4 h-4 text-[#BA7E44]" />
-                          <span>1. Government ID / CAC Photo *</span>
+                        <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#1A1D23]">
+                          <span className="flex items-center gap-2">
+                            {uploadingField === 'vendor_id' ? (
+                              <Loader2 className="w-4 h-4 text-[#BA7E44] animate-spin" />
+                            ) : (
+                              <Upload className="w-4 h-4 text-[#BA7E44]" />
+                            )}
+                            <span>1. Government ID / CAC Photo *</span>
+                          </span>
+                          {idDocImageDataUrl && uploadingField !== 'vendor_id' && (
+                            <span className="text-[10px] font-bold text-emerald-700">Uploaded</span>
+                          )}
                         </div>
                         <p className="text-[11px] text-gray-500 mt-0.5">
-                          NIN slip, Voter&apos;s card, Driver&apos;s license, or CAC document
+                          {uploadingField === 'vendor_id'
+                            ? 'Uploading securely to cloud storage...'
+                            : "NIN slip, Voter's card, Driver's license, or CAC document"}
                         </p>
                         <input
                           type="file"
                           accept="image/*"
                           className="sr-only"
-                          onChange={(e) => void handleFileUpload(e.target.files?.[0], setIdDocImageDataUrl)}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            void handleFileUpload(file, 'vendor_id', setIdDocImageDataUrl);
+                          }}
                         />
                         {idDocImageDataUrl && (
                           <img
                             src={idDocImageDataUrl}
                             alt="ID Proof preview"
+                            referrerPolicy="no-referrer"
                             className="mt-2 h-28 w-full object-cover rounded-lg border border-gray-200"
                           />
                         )}
                       </label>
 
                       <label className="p-3 rounded-xl border border-dashed border-gray-300 bg-[#F8FAFC] hover:bg-[#FAF7F2] cursor-pointer block">
-                        <div className="flex items-center gap-2 text-xs font-bold text-[#1A1D23]">
-                          <Upload className="w-4 h-4 text-[#BA7E44]" />
-                          <span>2. Storefront / Inventory Proof Photo *</span>
+                        <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#1A1D23]">
+                          <span className="flex items-center gap-2">
+                            {uploadingField === 'vendor_store' ? (
+                              <Loader2 className="w-4 h-4 text-[#BA7E44] animate-spin" />
+                            ) : (
+                              <Upload className="w-4 h-4 text-[#BA7E44]" />
+                            )}
+                            <span>2. Storefront / Inventory Proof Photo *</span>
+                          </span>
+                          {storeProofImageDataUrl && uploadingField !== 'vendor_store' && (
+                            <span className="text-[10px] font-bold text-emerald-700">Uploaded</span>
+                          )}
                         </div>
                         <p className="text-[11px] text-gray-500 mt-0.5">
-                          Photo of your physical shop, stock, or business signboard
+                          {uploadingField === 'vendor_store'
+                            ? 'Uploading securely to cloud storage...'
+                            : 'Photo of your physical shop, stock, or business signboard'}
                         </p>
                         <input
                           type="file"
                           accept="image/*"
                           className="sr-only"
-                          onChange={(e) =>
-                            void handleFileUpload(e.target.files?.[0], setStoreProofImageDataUrl)
-                          }
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            void handleFileUpload(file, 'vendor_store', setStoreProofImageDataUrl);
+                          }}
                         />
                         {storeProofImageDataUrl && (
                           <img
                             src={storeProofImageDataUrl}
                             alt="Store proof preview"
+                            referrerPolicy="no-referrer"
                             className="mt-2 h-28 w-full object-cover rounded-lg border border-gray-200"
                           />
                         )}
@@ -1182,7 +1270,7 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
 
                     <button
                       type="submit"
-                      disabled={submittingVendorApp}
+                      disabled={submittingVendorApp || uploadingField !== null}
                       className="w-full h-11 rounded-xl bg-[#BA7E44] hover:bg-[#9C6230] disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2"
                     >
                       {submittingVendorApp ? (
@@ -1343,40 +1431,72 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
                       />
                     </div>
 
-                    <label className="p-3 rounded-xl border border-dashed border-gray-300 bg-[#F8FAFC] hover:bg-[#FAF7F2] cursor-pointer flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2.5 text-xs">
-                        <Upload className="w-4 h-4 text-[#BA7E44]" />
-                        <div>
-                          <div className="font-bold text-[#1A1D23]">Upload Product Photo *</div>
-                          <div className="text-[11px] text-gray-500">
-                            Clear photo of your actual item in stock
+                    <div className="p-3 rounded-xl border border-dashed border-gray-300 bg-[#F8FAFC] hover:bg-[#FAF7F2] flex items-center justify-between gap-3">
+                      <label className="flex items-center gap-2.5 text-xs cursor-pointer flex-1 min-w-0">
+                        {uploadingField === 'product' ? (
+                          <Loader2 className="w-4 h-4 text-[#BA7E44] animate-spin shrink-0" />
+                        ) : (
+                          <Upload className="w-4 h-4 text-[#BA7E44] shrink-0" />
+                        )}
+                        <div className="min-w-0">
+                          <div className="font-bold text-[#1A1D23]">
+                            {uploadingField === 'product'
+                              ? 'Uploading Product Photo...'
+                              : prodImageDataUrl
+                              ? 'Product Photo Uploaded (Tap to Change)'
+                              : 'Upload Product Photo *'}
+                          </div>
+                          <div className="text-[11px] text-gray-500 truncate">
+                            {prodImageDataUrl.startsWith('https://')
+                              ? 'Hosted cleanly for instant buyer viewing'
+                              : 'Clear photo of your actual item in stock (JPG/PNG/WebP)'}
                           </div>
                         </div>
-                      </div>
-                      {prodImageDataUrl && (
-                        <img
-                          src={prodImageDataUrl}
-                          alt="Product preview"
-                          className="w-14 h-14 object-cover rounded-lg border border-gray-200 shrink-0"
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="sr-only"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            void handleFileUpload(file, 'product', setProdImageDataUrl);
+                          }}
                         />
+                      </label>
+                      {prodImageDataUrl && (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <img
+                            src={prodImageDataUrl}
+                            alt="Product preview"
+                            referrerPolicy="no-referrer"
+                            className="w-14 h-14 object-cover rounded-lg border border-gray-200"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setProdImageDataUrl('')}
+                            aria-label="Remove product photo"
+                            className="w-7 h-7 rounded-full bg-gray-200/80 hover:bg-red-100 text-gray-600 hover:text-red-600 flex items-center justify-center"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       )}
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="sr-only"
-                        onChange={(e) => void handleFileUpload(e.target.files?.[0], setProdImageDataUrl)}
-                      />
-                    </label>
+                    </div>
 
                     <button
                       type="submit"
-                      disabled={submittingProduct}
+                      disabled={submittingProduct || uploadingField === 'product'}
                       className="w-full h-10 rounded-xl bg-[#BA7E44] hover:bg-[#9C6230] disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-2"
                     >
                       {submittingProduct ? (
                         <>
                           <Loader2 className="w-4 h-4 animate-spin" />
                           Submitting to Admin...
+                        </>
+                      ) : uploadingField === 'product' ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          Uploading Product Photo...
                         </>
                       ) : (
                         'Submit Product for Admin Publishing'
@@ -1509,12 +1629,24 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
                             className="py-2.5 flex items-center justify-between gap-3"
                           >
                             <div className="flex items-center gap-3 min-w-0">
-                              {p.imageDataUrl && (
+                              {p.imageDataUrl && !brokenImageUrls[p.imageDataUrl] ? (
                                 <img
                                   src={p.imageDataUrl}
                                   alt={p.title}
+                                  loading="lazy"
+                                  referrerPolicy="no-referrer"
+                                  onError={() =>
+                                    setBrokenImageUrls((prev) => ({
+                                      ...prev,
+                                      [p.imageDataUrl!]: true,
+                                    }))
+                                  }
                                   className="w-11 h-11 rounded-xl object-cover border border-gray-100 shrink-0"
                                 />
+                              ) : (
+                                <div className="w-11 h-11 rounded-xl bg-[#FAF7F2] text-[#BA7E44] flex items-center justify-center shrink-0">
+                                  <ShoppingBag className="w-5 h-5" />
+                                </div>
                               )}
                               <div className="min-w-0">
                                 <div className="text-xs font-bold text-[#1A1D23] truncate">
@@ -1595,12 +1727,22 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
 
             <div className="p-4 space-y-3.5 max-h-[80vh] overflow-y-auto">
               <div className="p-3 rounded-2xl bg-[#FAF7F2] flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-[#1A1D23] truncate">
-                    {checkoutProduct.title}
-                  </div>
-                  <div className="text-[11px] text-gray-600 tabular-nums mt-0.5">
-                    Unit: {formatNaira(checkoutProduct.price)}
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {checkoutProduct.imageDataUrl && !brokenImageUrls[checkoutProduct.imageDataUrl] && (
+                    <img
+                      src={checkoutProduct.imageDataUrl}
+                      alt={checkoutProduct.title}
+                      referrerPolicy="no-referrer"
+                      className="w-11 h-11 rounded-xl object-cover border border-[#BA7E44]/20 shrink-0"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#1A1D23] truncate">
+                      {checkoutProduct.title}
+                    </div>
+                    <div className="text-[11px] text-gray-600 tabular-nums mt-0.5">
+                      Unit: {formatNaira(checkoutProduct.price)}
+                    </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -1737,10 +1879,17 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
         <div className="fixed inset-0 z-[58] bg-slate-900/50 flex items-center justify-center p-3 overflow-y-auto">
           <div className="w-full max-w-md my-auto bg-white rounded-3xl shadow-2xl border border-gray-200 overflow-hidden">
             <div className="relative aspect-[4/3] bg-[#FAF7F2]">
-              {detailProduct.imageDataUrl ? (
+              {detailProduct.imageDataUrl && !brokenImageUrls[detailProduct.imageDataUrl] ? (
                 <img
                   src={detailProduct.imageDataUrl}
                   alt={detailProduct.title}
+                  referrerPolicy="no-referrer"
+                  onError={() =>
+                    setBrokenImageUrls((prev) => ({
+                      ...prev,
+                      [detailProduct.imageDataUrl!]: true,
+                    }))
+                  }
                   className="w-full h-full object-cover"
                 />
               ) : (

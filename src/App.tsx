@@ -312,6 +312,7 @@ export default function App() {
             mapped.profile.preferences?.appLockOnLaunch !== false && !hasUnlockedLaunchRef.current;
           setAuthStage(shouldLockOnLaunch ? 'locked' : 'authenticated');
         } else {
+          // Only attempt cross-instance restore when unauthorized (401) or cold serverless node
           const restored = await tryRestoreSessionApi();
           if (restored.ok && restored.account) {
             setSavedAccountSnapshot(restored.account);
@@ -325,7 +326,11 @@ export default function App() {
             setAuthStage(shouldLockOnLaunch ? 'locked' : 'authenticated');
             return;
           }
-          // Clear stale local snapshots so different phones never show outdated phantom amounts
+          // Preserve cached session on transient 503/network failures during serverless cold start
+          if (status >= 500 || restored.status >= 500) {
+            return;
+          }
+          // Clear invalid/expired local snapshots so unauthorized sessions re-authenticate
           clearAllCachedAccounts();
           void signOut(auth).catch(() => {});
           setState(DEFAULT_EMPTY_STATE);

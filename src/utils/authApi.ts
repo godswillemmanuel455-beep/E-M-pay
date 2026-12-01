@@ -243,6 +243,54 @@ if (typeof window !== 'undefined') {
   }
 }
 
+export function getApiBaseUrl(): string {
+  const configured =
+    typeof import.meta !== 'undefined' && import.meta.env
+      ? String((import.meta.env as Record<string, string | undefined>).VITE_API_URL || '').trim()
+      : '';
+  return configured.replace(/\/+$/, '');
+}
+
+export function resolveApiUrl(url: string): string {
+  if (/^https?:\/\//i.test(url)) return url;
+  const base = getApiBaseUrl();
+  if (!base) return url;
+  return url.startsWith('/') ? `${base}${url}` : `${base}/${url}`;
+}
+
+export function formatAuthError(err: unknown, fallback = 'An unexpected error occurred.'): string {
+  if (!err) return fallback;
+  if (typeof err === 'string') return err.trim() || fallback;
+  if (err instanceof Error) return err.message || fallback;
+  if (typeof err === 'object') {
+    const obj = err as Record<string, unknown>;
+    if (typeof obj.error === 'string' && obj.error.trim()) return obj.error.trim();
+    if (obj.error && typeof obj.error === 'object') {
+      return formatAuthError(obj.error, fallback);
+    }
+    if (typeof obj.message === 'string' && obj.message.trim()) {
+      const codePrefix =
+        typeof obj.code === 'string' && obj.code.trim() ? `[${obj.code.trim()}] ` : '';
+      return `${codePrefix}${obj.message.trim()}`;
+    }
+    if (typeof obj.code === 'string' && obj.code.trim()) {
+      return obj.code.trim();
+    }
+  }
+  return fallback;
+}
+
+function normalizeApiPayload<T>(raw: unknown): T & { ok?: boolean; error?: string } {
+  const data = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  if ('error' in data && data.error !== undefined && typeof data.error !== 'string') {
+    data.error = formatAuthError(data.error);
+  }
+  if (!data.error && 'message' in data && data.message !== undefined && typeof data.message !== 'string') {
+    data.message = formatAuthError(data.message);
+  }
+  return data as T & { ok?: boolean; error?: string };
+}
+
 export function generateIdempotencyKey(prefix = 'tx'): string {
   const rand =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -265,7 +313,7 @@ async function fetchJsonWithRetry<T>(
         authHeaders.Authorization = `Bearer ${activeToken}`;
       }
 
-      const res = await fetch(url, {
+      const res = await fetch(resolveApiUrl(url), {
         ...options,
         credentials: 'include',
         cache: 'no-store',
@@ -284,7 +332,7 @@ async function fetchJsonWithRetry<T>(
 
       if (!contentType.includes('application/json')) {
         try {
-          const parsed = JSON.parse(text) as T & { ok?: boolean; error?: string };
+          const parsed = normalizeApiPayload<T>(JSON.parse(text));
           return {
             available: true as const,
             result: { ok: res.ok, status: res.status, data: parsed },
@@ -294,7 +342,7 @@ async function fetchJsonWithRetry<T>(
         }
       }
 
-      const parsed = (text ? JSON.parse(text) : {}) as T & { ok?: boolean; error?: string };
+      const parsed = normalizeApiPayload<T>(text ? JSON.parse(text) : {});
       return {
         available: true as const,
         result: { ok: res.ok, status: res.status, data: parsed },
@@ -344,7 +392,7 @@ async function fetchJsonOnce<T>(
       authHeaders.Authorization = `Bearer ${activeToken}`;
     }
 
-    const res = await fetch(url, {
+    const res = await fetch(resolveApiUrl(url), {
       ...options,
       credentials: 'include',
       cache: 'no-store',
@@ -363,7 +411,7 @@ async function fetchJsonOnce<T>(
 
     if (!contentType.includes('application/json')) {
       try {
-        const parsed = JSON.parse(text) as T & { ok?: boolean; error?: string };
+        const parsed = normalizeApiPayload<T>(JSON.parse(text));
         return {
           available: true,
           result: { ok: res.ok, status: res.status, data: parsed },
@@ -373,7 +421,7 @@ async function fetchJsonOnce<T>(
       }
     }
 
-    const parsed = (text ? JSON.parse(text) : {}) as T & { ok?: boolean; error?: string };
+    const parsed = normalizeApiPayload<T>(text ? JSON.parse(text) : {});
     return {
       available: true,
       result: { ok: res.ok, status: res.status, data: parsed },
@@ -2546,10 +2594,12 @@ export function buildWebSocketUrl(
   pathname: string,
   query?: Record<string, string | undefined>
 ): string {
+  const apiBase = getApiBaseUrl();
   const origin =
-    typeof window !== 'undefined' && window.location.origin
+    apiBase ||
+    (typeof window !== 'undefined' && window.location.origin
       ? window.location.origin
-      : 'http://localhost:3000';
+      : 'http://localhost:3000');
   const wsOrigin = origin.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:');
   const url = new URL(pathname, wsOrigin);
   if (query) {
@@ -2677,12 +2727,57 @@ export interface MarketplaceFeedResponse {
   myOrdersAsVendor: import('../types/banking').MarketplaceOrder[];
 }
 
-export async function fetchMarketplaceConfigApi(): Promise<ApiResult<{ mapsApiKey?: string }>> {
-  const remote = await fetchJsonWithRetry<{ mapsApiKey?: string }>('/api/marketplace/config', {
+export async function fetchMarketplaceConfigApi(): Promise<
+  ApiResult<{ mapsApiKey?: string; imagekitEnabled?: boolean; imagekitUrlEndpoint?: string }>
+> {
+  const remote = await fetchJsonWithRetry<{
+    mapsApiKey?: string;
+    imagekitEnabled?: boolean;
+    imagekitUrlEndpoint?: string;
+  }>('/api/marketplace/config', {
     method: 'GET',
   });
   if (remote.available) return remote.result;
   return { ok: false, status: 503, data: {} };
+}
+
+export async function uploadMarketplaceImageApi(payload: {
+  imageDataUrl: string;
+  fileName?: string;
+  purpose?: 'product' | 'vendor_id' | 'vendor_store';
+  adminToken?: string;
+}): Promise<
+  ApiResult<{
+    url?: string;
+    thumbnailUrl?: string;
+    fileId?: string;
+    storage?: 'imagekit' | 'inline_fallback';
+  }>
+> {
+  const headers: Record<string, string> = {};
+  if (payload.adminToken) {
+    headers['X-Admin-Token'] = payload.adminToken;
+  }
+  const remote = await fetchJsonOnce<{
+    url?: string;
+    thumbnailUrl?: string;
+    fileId?: string;
+    storage?: 'imagekit' | 'inline_fallback';
+  }>(
+    '/api/marketplace/upload-image',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        imageDataUrl: payload.imageDataUrl,
+        fileName: payload.fileName,
+        purpose: payload.purpose || 'product',
+      }),
+    },
+    30000
+  );
+  if (remote.available) return remote.result;
+  return { ok: false, status: 503, data: { error: 'Unable to upload image right now.' } };
 }
 
 export async function fetchMarketplaceFeedApi(): Promise<ApiResult<Partial<MarketplaceFeedResponse>>> {

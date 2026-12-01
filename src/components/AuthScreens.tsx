@@ -20,6 +20,7 @@ import {
   forgotPinRequestApi,
   forgotPinResetApi,
   forgotPinVerifyApi,
+  formatAuthError,
   loginAccountApi,
   registerAccountApi,
   rememberKnownEmailForPhone,
@@ -240,7 +241,9 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
     };
   }, [signupStep, normalizedPhone, signupEmail]);
 
-  const isLoginValid = loginIdentifier.replace(/\D/g, '').length >= 10;
+  const isLoginEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(loginIdentifier.trim());
+  const isLoginValid =
+    loginIdentifier.replace(/\D/g, '').length >= 10 || isLoginEmail;
   const isSignupStep1Valid =
     signupFullName.trim().length >= 3 &&
     signupPhone.replace(/\D/g, '').length >= 10 &&
@@ -258,7 +261,12 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
     try {
       const { ok, data } = await checkRegisteredApi(loginIdentifier.trim());
       if (!ok) {
-        setLoginError(data.error || 'This phone number is not registered. Please sign up first.');
+        setLoginError(
+          formatAuthError(
+            data,
+            'This account is not registered. Please sign up first.'
+          )
+        );
         setLoginNotRegistered(Boolean(data.notRegistered));
         return;
       }
@@ -267,8 +275,8 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
       setLoginDisplayPhone(data.displayPhone || loginIdentifier.trim());
       setPin('');
       setLoginStep('verify');
-    } catch {
-      setLoginError('Unable to reach server. Please try again.');
+    } catch (err) {
+      setLoginError(formatAuthError(err, 'Unable to reach server. Please try again.'));
     } finally {
       setLoading(false);
     }
@@ -289,7 +297,10 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
       });
       if (!ok) {
         setLoginError(
-          data.error || 'No backed-up account matched that phone number and email address.'
+          formatAuthError(
+            data,
+            'No backed-up account matched that phone number and email address.'
+          )
         );
         return;
       }
@@ -300,8 +311,8 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
       setLoginDisplayPhone(data.displayPhone || loginIdentifier.trim());
       setPin('');
       setLoginStep('verify');
-    } catch {
-      setLoginError('Unable to reach server to restore your account.');
+    } catch (err) {
+      setLoginError(formatAuthError(err, 'Unable to reach server to restore your account.'));
     } finally {
       setRestoringByEmail(false);
     }
@@ -316,13 +327,13 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
         pin: enteredPin,
       });
       if (!ok || !data.account) {
-        setLoginError(data.error || 'Incorrect 4-digit PIN.');
+        setLoginError(formatAuthError(data, 'Incorrect 4-digit PIN.'));
         setPin('');
         return;
       }
       onAuthComplete(data.account);
-    } catch {
-      setLoginError('Login failed. Please try again.');
+    } catch (err) {
+      setLoginError(formatAuthError(err, 'Login failed. Please try again.'));
       setPin('');
     } finally {
       setLoading(false);
@@ -457,7 +468,9 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
         purpose: 'signup',
       });
       if (!ok || !data.normalizedPhone) {
-        setSignupError(data.error || 'Could not send 6-digit email verification OTP.');
+        setSignupError(
+          formatAuthError(data, 'Could not send 6-digit email verification OTP.')
+        );
         return;
       }
       setNormalizedPhone(data.normalizedPhone);
@@ -469,8 +482,8 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
       setOtpInput(data.otpCode || '');
       setResendCooldown(60);
       setSignupStep('otp');
-    } catch {
-      setSignupError('Unable to send verification email OTP right now.');
+    } catch (err) {
+      setSignupError(formatAuthError(err, 'Unable to send verification email OTP right now.'));
     } finally {
       setLoading(false);
     }
@@ -489,13 +502,13 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
         code: otpInput.trim(),
       });
       if (!ok || !data.emailVerificationToken) {
-        setSignupError(data.error || 'Incorrect 6-digit email OTP.');
+        setSignupError(formatAuthError(data, 'Incorrect 6-digit email OTP.'));
         return;
       }
       setEmailVerificationToken(data.emailVerificationToken);
       setSignupStep('details');
-    } catch {
-      setSignupError('Unable to verify email OTP right now.');
+    } catch (err) {
+      setSignupError(formatAuthError(err, 'Unable to verify email OTP right now.'));
     } finally {
       setLoading(false);
     }
@@ -516,12 +529,14 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
         setSignupStep('details');
       } else {
         setSignupError(
-          res.data?.message ||
+          formatAuthError(
+            res.data,
             `Verification link has not been tapped yet. Please check your Gmail or Mail app for the email sent to ${signupEmail.trim()} and tap the link.`
+          )
         );
       }
-    } catch {
-      setSignupError('Unable to check verification status right now. Please try again.');
+    } catch (err) {
+      setSignupError(formatAuthError(err, 'Unable to check verification status right now. Please try again.'));
     } finally {
       setLoading(false);
     }
@@ -545,7 +560,7 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
         emailVerificationToken,
       });
       if (!res.ok) {
-        setSignupError(res.data.error || 'BVN could not be verified.');
+        setSignupError(formatAuthError(res.data, 'BVN could not be verified.'));
         return;
       }
       if (res.data.detected && res.data.bvnInfo) {
@@ -565,11 +580,11 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
         );
       } else {
         setBvnDetectionNote(
-          res.data.message || 'Live Flutterwave BVN & bank account check will run when you submit.'
+          formatAuthError(res.data, 'Live Flutterwave BVN & bank account check will run when you submit.')
         );
       }
-    } catch {
-      setSignupError('Unable to reach Flutterwave BVN lookup right now.');
+    } catch (err) {
+      setSignupError(formatAuthError(err, 'Unable to reach Flutterwave BVN lookup right now.'));
     } finally {
       setDetectingBvn(false);
     }
@@ -600,13 +615,13 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
           : {}),
       });
       if (!ok || !data.account) {
-        setSignupError(data.error || 'Could not create account.');
+        setSignupError(formatAuthError(data, 'Could not create account.'));
         return;
       }
       setCreatedAccount(data.account);
       setSignupStep('success');
-    } catch {
-      setSignupError('Registration failed. Please try again.');
+    } catch (err) {
+      setSignupError(formatAuthError(err, 'Registration failed. Please try again.'));
     } finally {
       setLoading(false);
     }
@@ -692,7 +707,7 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
                 Log in to your account
               </h1>
               <p className="mt-1 text-xs text-gray-500">
-                Sign in with your registered Nigerian phone number and 4-digit PIN
+                Sign in with your registered phone number or email address and 4-digit PIN
               </p>
 
               <div className="relative mt-6">
@@ -700,23 +715,25 @@ export const AuthScreens: React.FC<AuthScreensProps> = ({
                   htmlFor="login-identifier"
                   className="absolute -top-2.5 left-3.5 bg-white px-1.5 text-[12px] font-medium text-[#BA7E44]"
                 >
-                  Registered Mobile No.
+                  Registered Mobile No. or Email
                 </label>
                 <input
                   id="login-identifier"
-                  type="tel"
-                  inputMode="numeric"
-                  maxLength={18}
+                  type="text"
+                  inputMode="email"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  maxLength={100}
                   value={loginIdentifier}
                   onChange={(e) => {
-                    setLoginIdentifier(e.target.value.replace(/[^\d+]/g, ''));
+                    setLoginIdentifier(e.target.value);
                     setLoginError('');
                     setLoginNotRegistered(false);
                     setShowEmailRestore(false);
                   }}
-                  placeholder="08012345678"
+                  placeholder="08012345678 or you@example.com"
                   autoFocus
-                  className="w-full h-[54px] px-4 rounded-xl border-[1.5px] border-[#BA7E44] text-[16px] text-[#1A1D23] bg-white outline-none focus:ring-2 focus:ring-[#BA7E44]/20 font-mono-tabular"
+                  className="w-full h-[54px] px-4 rounded-xl border-[1.5px] border-[#BA7E44] text-[16px] text-[#1A1D23] bg-white outline-none focus:ring-2 focus:ring-[#BA7E44]/20"
                 />
               </div>
 
