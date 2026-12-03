@@ -197,6 +197,82 @@ service cloud.firestore {
       && data.updatedAt is timestamp;
     }
 
+    function isValidMarketplaceProduct(data, productId) {
+      return data.keys().hasAll([
+        'ownerId', 'productId', 'vendorPhone', 'storeName', 'vendorAddress',
+        'vendorVerified', 'title', 'description', 'category', 'price', 'stock',
+        'deliveryNote', 'imageDataUrl', 'status', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'productId', 'vendorPhone', 'storeName', 'vendorAddress',
+        'vendorVerified', 'title', 'description', 'category', 'price', 'stock',
+        'deliveryNote', 'imageDataUrl', 'status', 'approvedAtIso', 'rejectionReason',
+        'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == request.auth.uid
+      && data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 && data.productId == productId
+      && data.vendorPhone is string && data.vendorPhone.size() >= 1 && data.vendorPhone.size() <= 40
+      && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 100
+      && data.vendorAddress is string && data.vendorAddress.size() <= 200
+      && data.vendorVerified is bool
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+      && data.description is string && data.description.size() <= 800
+      && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+      && data.price is number && data.price >= 100 && data.price <= 10000000
+      && data.stock is number && data.stock >= 0 && data.stock <= 10000
+      && data.deliveryNote is string && data.deliveryNote.size() <= 160
+      && data.imageDataUrl is string && data.imageDataUrl.size() <= 50000
+      && data.status is string && data.status in ['pending', 'approved', 'rejected']
+      && (!('approvedAtIso' in data) || (data.approvedAtIso is string && data.approvedAtIso.size() <= 40))
+      && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 240))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidMarketplaceOrder(data, orderId) {
+      return data.keys().hasAll([
+        'ownerId', 'orderId', 'productId', 'productTitle', 'unitPrice',
+        'quantity', 'totalAmount', 'buyerPhone', 'buyerName', 'vendorPhone',
+        'storeName', 'paymentMode', 'status', 'deliveryAddressNote',
+        'liveActive', 'liveLat', 'liveLng', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'orderId', 'productId', 'productTitle', 'productImageDataUrl',
+        'unitPrice', 'quantity', 'totalAmount', 'buyerPhone', 'buyerName',
+        'vendorPhone', 'storeName', 'vendorAddress', 'paymentMode', 'status',
+        'deliveryAddressNote', 'liveActive', 'liveLat', 'liveLng', 'liveAccuracy',
+        'liveUpdatedAtIso', 'liveExpiresAtIso', 'liveDurationMinutes',
+        'buyerPaidAtIso', 'paymentReference', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == request.auth.uid
+      && data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 128 && data.orderId == orderId
+      && data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128
+      && data.productTitle is string && data.productTitle.size() >= 1 && data.productTitle.size() <= 120
+      && (!('productImageDataUrl' in data) || (data.productImageDataUrl is string && data.productImageDataUrl.size() <= 50000))
+      && data.unitPrice is number && data.unitPrice > 0
+      && data.quantity is number && data.quantity >= 1 && data.quantity <= 5000
+      && data.totalAmount is number && data.totalAmount > 0
+      && data.buyerPhone is string && data.buyerPhone.size() >= 1 && data.buyerPhone.size() <= 40
+      && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 120
+      && data.vendorPhone is string && data.vendorPhone.size() >= 1 && data.vendorPhone.size() <= 40
+      && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 100
+      && (!('vendorAddress' in data) || (data.vendorAddress is string && data.vendorAddress.size() <= 200))
+      && data.paymentMode is string && data.paymentMode == 'delivery_before_payment'
+      && data.status is string && data.status in ['awaiting_delivery', 'out_for_delivery', 'delivered_paid', 'cancelled']
+      && data.deliveryAddressNote is string && data.deliveryAddressNote.size() >= 1 && data.deliveryAddressNote.size() <= 240
+      && data.liveActive is bool
+      && data.liveLat is number && data.liveLat >= -90 && data.liveLat <= 90
+      && data.liveLng is number && data.liveLng >= -180 && data.liveLng <= 180
+      && (!('liveAccuracy' in data) || (data.liveAccuracy is number && data.liveAccuracy >= 0))
+      && (!('liveUpdatedAtIso' in data) || (data.liveUpdatedAtIso is string && data.liveUpdatedAtIso.size() <= 40))
+      && (!('liveExpiresAtIso' in data) || (data.liveExpiresAtIso is string && data.liveExpiresAtIso.size() <= 40))
+      && (!('liveDurationMinutes' in data) || (data.liveDurationMinutes is number && data.liveDurationMinutes >= 1 && data.liveDurationMinutes <= 1440))
+      && (!('buyerPaidAtIso' in data) || (data.buyerPaidAtIso is string && data.buyerPaidAtIso.size() <= 40))
+      && (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 80))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -334,6 +410,62 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']);
         allow delete: if false;
       }
+    }
+
+    match /marketplaceProducts/{productId} {
+      allow get: if isValidId(productId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(productId)
+        && isSignedIn()
+        && isValidMarketplaceProduct(incoming(), productId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(productId)
+        && isSignedIn()
+        && existing().ownerId == request.auth.uid
+        && isValidMarketplaceProduct(incoming(), productId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().productId == existing().productId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'storeName', 'vendorAddress', 'vendorVerified', 'title', 'description',
+          'category', 'price', 'stock', 'deliveryNote', 'imageDataUrl',
+          'status', 'approvedAtIso', 'rejectionReason', 'updatedAt'
+        ]);
+      allow delete: if isValidId(productId) && isSignedIn() && existing().ownerId == request.auth.uid;
+    }
+
+    match /marketplaceOrders/{orderId} {
+      allow get: if isValidId(orderId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(orderId)
+        && isSignedIn()
+        && isValidMarketplaceOrder(incoming(), orderId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId)
+        && isSignedIn()
+        && existing().ownerId == request.auth.uid
+        && !(existing().status in ['delivered_paid', 'cancelled'])
+        && isValidMarketplaceOrder(incoming(), orderId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().orderId == existing().orderId
+        && incoming().productId == existing().productId
+        && incoming().buyerPhone == existing().buyerPhone
+        && incoming().vendorPhone == existing().vendorPhone
+        && incoming().unitPrice == existing().unitPrice
+        && incoming().quantity == existing().quantity
+        && incoming().totalAmount == existing().totalAmount
+        && incoming().paymentMode == existing().paymentMode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'liveActive', 'liveLat', 'liveLng', 'liveAccuracy',
+          'liveUpdatedAtIso', 'liveExpiresAtIso', 'liveDurationMinutes',
+          'buyerPaidAtIso', 'paymentReference', 'updatedAt'
+        ]);
+      allow delete: if false;
     }
   }
 }

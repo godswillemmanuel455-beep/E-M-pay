@@ -1787,7 +1787,7 @@ export default function App() {
         />
       )}
 
-      {/* Full-Page Verified Marketplace & Live Delivery Location */}
+      {/* Full-Page FDL Marketplace & Live Delivery Location */}
       {authStage === 'authenticated' && modal.kind === 'marketplace' && (
         <MarketplacePage
           profile={state.profile}
@@ -1795,6 +1795,12 @@ export default function App() {
           frozen={state.frozen}
           initialTab={modal.initialTab}
           onBack={() => setModal({ kind: 'none' })}
+          onOpenSupport={(topic) =>
+            setModal({
+              kind: 'assistant',
+              topic: topic || 'List My Products on FDL Marketplace',
+            })
+          }
           onUpdateAccountFromBackend={(acc) => {
             const typed = acc as BackendAccountPayload;
             setSavedAccountSnapshot(typed);

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bell,
@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { formatNaira } from '../data/initialState';
 import type { LiveAppSettings, ModalType, NavTab, Transaction, UserProfile } from '../types/banking';
+import { fetchRewardsPromoApi, type RewardsPromoSettings } from '../utils/authApi';
 
 interface HomeDashboardProps {
   profile: UserProfile;
@@ -174,7 +175,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       onClick: () => onOpenModal({ kind: 'transfer', mode: 'opay' }),
     },
     {
-      label: 'To Other App',
+      label: 'To Other Bank',
       icon: Landmark,
       onClick: () => onOpenModal({ kind: 'transfer', mode: 'bank' }),
     },
@@ -535,7 +536,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <ChevronRight className="w-4 h-4 text-gray-400 shrink-0" />
           </button>
 
-          {/* Verified Marketplace Card (Delivery Before Payment + Live GPS Location) */}
+          {/* FDL Marketplace Card (Admin-Curated Catalog · Delivery Before Payment) */}
           <div className="w-full rounded-[20px] bg-gradient-to-r from-[#2D1B0E] to-[#7A4B22] text-white p-4 shadow-[0_4px_14px_rgba(156,98,48,0.18)] flex items-center justify-between gap-3">
             <button
               type="button"
@@ -548,31 +549,24 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <span className="text-[14px] font-extrabold text-white truncate">
-                    Verified Marketplace
+                    FDL Marketplace
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-300/30 text-emerald-200 text-[10px] font-bold whitespace-nowrap">
                     Pay on Delivery
                   </span>
                 </div>
                 <p className="text-[11.5px] text-white/80 truncate mt-0.5">
-                  Admin-verified stores · Live GPS delivery tracking · Balance checkout
+                  Admin-curated catalog · Live GPS delivery · Wallet balance checkout
                 </p>
               </div>
             </button>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={() => onOpenModal({ kind: 'marketplace', initialTab: 'sell' })}
-                className="px-3 h-8 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold whitespace-nowrap transition-colors"
-              >
-                Sell
-              </button>
-              <button
-                type="button"
                 onClick={() => onOpenModal({ kind: 'marketplace', initialTab: 'explore' })}
-                className="px-3.5 h-8 rounded-full bg-white hover:bg-white/90 text-[#1A1D23] text-[11px] font-extrabold whitespace-nowrap transition-colors"
+                className="px-4 h-8 rounded-full bg-white hover:bg-white/90 text-[#1A1D23] text-[11px] font-extrabold whitespace-nowrap transition-colors"
               >
-                Explore
+                Shop Now
               </button>
             </div>
           </div>

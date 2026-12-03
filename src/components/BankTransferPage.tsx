@@ -340,12 +340,17 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
   const [nicknameDraft, setNicknameDraft] = useState('');
   const [savedNickname, setSavedNickname] = useState('');
   const [pin, setPin] = useState('');
+  const hasEnrolledBiometric =
+    Boolean(profile.preferences?.biometricCredentialId) ||
+    profile.preferences?.biometricHardwareMode === 'hardware';
   const canUseBiometricTransfer =
     profile.biometricsEnabled !== false &&
     profile.preferences?.biometricTransferEnabled !== false;
   const [paymentAuthChoice, setPaymentAuthChoice] = useState<'fingerprint' | 'pin'>(() =>
     profile.biometricsEnabled !== false &&
-    profile.preferences?.biometricTransferEnabled !== false
+    profile.preferences?.biometricTransferEnabled !== false &&
+    (Boolean(profile.preferences?.biometricCredentialId) ||
+      profile.preferences?.biometricHardwareMode === 'hardware')
       ? 'fingerprint'
       : 'pin'
   );
@@ -416,6 +421,45 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
   useEffect(() => {
     setTransferMode(mode);
   }, [mode]);
+
+  useEffect(() => {
+    if (!hasEnrolledBiometric && paymentAuthChoice === 'fingerprint') {
+      setPaymentAuthChoice('pin');
+    }
+  }, [hasEnrolledBiometric, paymentAuthChoice]);
+
+  useEffect(() => {
+    if (step !== 'success' || isEmPayMode || !completedTx || !onRefreshStatus) return;
+    const current = transactions.find((t) => t.reference === completedTx.reference) ?? completedTx;
+    const isStillPending =
+      current.status === 'Initiated' ||
+      current.status === 'Processing' ||
+      current.status === 'Pending' ||
+      current.status === 'To be paid';
+    if (!isStillPending) return;
+
+    let cancelled = false;
+    const timers: number[] = [];
+    const scheduleDelays = [2500, 6500, 12500, 22000];
+    for (const delay of scheduleDelays) {
+      const id = window.setTimeout(async () => {
+        if (cancelled) return;
+        try {
+          const updated = await onRefreshStatus(current);
+          if (!cancelled && updated) {
+            setCompletedTx(updated);
+          }
+        } catch {
+          // User can also tap Check Live Status manually
+        }
+      }, delay);
+      timers.push(id);
+    }
+    return () => {
+      cancelled = true;
+      for (const id of timers) window.clearTimeout(id);
+    };
+  }, [step, isEmPayMode, completedTx, transactions, onRefreshStatus]);
 
   useEffect(() => {
     if (!canUseBiometricTransfer) {
@@ -1437,42 +1481,12 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
                           : 'text-gray-600 hover:bg-[#FAF7F2]'
                       }`}
                     >
-                      To Other App / Bank
+                      To Other Bank
                     </button>
                   </div>
 
-                  {!isEmPayMode ? (
-                    <div className="mt-4 bg-white rounded-3xl p-6 sm:p-10 shadow-[0_4px_24px_rgba(15,23,42,0.06)] border border-gray-100 text-center space-y-6">
-                      <div className="w-20 h-20 rounded-3xl bg-[#F5EBDD] text-[#BA7E44] flex items-center justify-center mx-auto shadow-inner">
-                        <Landmark className="w-10 h-10 stroke-[1.8]" />
-                      </div>
-
-                      <div className="space-y-3">
-                        <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-amber-50 text-amber-800 text-xs font-semibold">
-                          <Sparkles className="w-3.5 h-3.5" />
-                          Coming Soon in Future Update
-                        </div>
-                        <h2 className="text-[20px] sm:text-[22px] font-bold text-[#1A1D23] tracking-tight">
-                          Bank Transfers Coming Soon
-                        </h2>
-                        <p className="text-[14px] text-gray-600 leading-relaxed max-w-md mx-auto">
-                          We are working hard to bring you secure, seamless transfers to other Nigerian banks. This feature is currently under development and will be available in a future update. Thank you for your patience and for choosing FASTDL Bank.
-                        </p>
-                      </div>
-
-                      <div className="pt-2">
-                        <button
-                          type="button"
-                          onClick={onBack}
-                          className="w-full max-w-xs h-12 rounded-full bg-[#BA7E44] hover:bg-[#9C6230] text-white text-[15px] font-semibold shadow-[0_4px_14px_rgba(186,126,68,0.25)] transition-all"
-                        >
-                          Okay, Understood
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <section className="bg-white rounded-2xl p-4 sm:p-5 shadow-[0_1px_4px_rgba(15,23,42,0.04)]">
-                      <h2 className="text-[16px] font-bold text-[#1A1D23]">Recipient Account</h2>
+                  <section className="bg-white rounded-2xl p-4 sm:p-5 shadow-[0_1px_4px_rgba(15,23,42,0.04)]">
+                    <h2 className="text-[16px] font-bold text-[#1A1D23]">Recipient Account</h2>
 
                     <form onSubmit={handleGoToAmountStep} className="mt-4 space-y-1">
                       {/* 10 Digits Account Number Row */}
@@ -1832,7 +1846,6 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
                       </div>
                     </form>
                   </section>
-                  )}
 
                   {/* Bank Transfer Success Rate Monitor Bar */}
                   <button
@@ -2892,6 +2905,28 @@ export const BankTransferPage: React.FC<BankTransferPageProps> = ({
               setStep('success');
             } else if (res.error) {
               setFormError(res.error);
+              if (
+                res.diagnosticHint ||
+                res.providerMessage ||
+                res.errorCode ||
+                res.providerHttpStatus
+              ) {
+                setTransferDiagnostics({
+                  providerHttpStatus: res.providerHttpStatus,
+                  providerMessage: res.providerMessage,
+                  errorCode: res.errorCode,
+                  diagnosticHint: res.diagnosticHint,
+                  outboundIp: res.outboundIp,
+                  fundingSource: res.fundingSource,
+                });
+              }
+              if (res.uncertain || res.requiresVerification) {
+                setUncertainError(true);
+              } else {
+                idempotencyKeyRef.current = generateIdempotencyKey(
+                  isEmPayMode ? 'wallet_trf' : 'bank_trf'
+                );
+              }
             }
           } finally {
             setSubmitting(false);

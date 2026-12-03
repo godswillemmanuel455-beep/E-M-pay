@@ -2,12 +2,15 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   ArrowLeft,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Crosshair,
   FileCheck2,
   Loader2,
   Lock,
+  Mail,
   MapPin,
   Navigation,
   PackageCheck,
@@ -58,6 +61,7 @@ interface MarketplacePageProps {
   frozen?: boolean;
   initialTab?: 'explore' | 'orders' | 'sell';
   onBack: () => void;
+  onOpenSupport?: (topic?: string) => void;
   onUpdateAccountFromBackend: (account: BackendAccountPayload) => void;
   onCompleteReceipt: (transaction: Transaction) => void;
   onNotify: (msg: string) => void;
@@ -95,6 +99,8 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
   const [buyerOrders, setBuyerOrders] = useState<MarketplaceOrder[]>([]);
   const [vendorOrders, setVendorOrders] = useState<MarketplaceOrder[]>([]);
   const [bannerNotice, setBannerNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [showListingModal, setShowListingModal] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
 
   // Explore & Checkout state
   const [searchQuery, setSearchQuery] = useState('');
@@ -496,7 +502,7 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
       setBannerNotice({
         type: 'ok',
         text:
-          res.data.message ||
+          (res.data as any).message ||
           'Vendor verification proofs submitted! Upload page unlocks after Admin approval.',
       });
       await loadFeed(true);
@@ -532,7 +538,7 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
       setBannerNotice({
         type: 'ok',
         text:
-          res.data.message ||
+          (res.data as any).message ||
           'Product sent to Admin queue! It goes live on Marketplace as soon as Admin approves & publishes it.',
       });
       await loadFeed(true);
@@ -614,24 +620,6 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
             </span>
           )}
         </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('sell')}
-          className={`px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors flex items-center gap-1.5 ${
-            activeTab === 'sell'
-              ? 'bg-[#BA7E44] text-white'
-              : 'bg-[#F4F6F8] text-gray-600 hover:text-[#1A1D23]'
-          }`}
-        >
-          <Store className="w-3.5 h-3.5" />
-          <span>{myVendorApp?.status === 'approved' ? 'My Store & Upload' : 'Sell / Become Vendor'}</span>
-          {activeVendorOrderCount > 0 && (
-            <span className="px-1.5 py-0.5 rounded-full bg-emerald-500 text-white text-[10px] tabular-nums">
-              {activeVendorOrderCount}
-            </span>
-          )}
-        </button>
       </div>
 
       {bannerNotice && (
@@ -675,10 +663,11 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('sell')}
-                  className="px-4 h-9 rounded-full bg-white text-[#1A1D23] hover:bg-amber-50 text-xs font-bold shrink-0"
+                  onClick={() => setShowListingModal(true)}
+                  className="px-4 h-9 rounded-full bg-white text-[#1A1D23] hover:bg-amber-50 text-xs font-bold shrink-0 flex items-center gap-1.5 shadow-sm transition-colors"
                 >
-                  {myVendorApp?.status === 'approved' ? 'Manage My Store' : 'Apply as Vendor'}
+                  <Mail className="w-3.5 h-3.5 text-[#BA7E44]" />
+                  <span>List Products · Contact Care</span>
                 </button>
               </section>
 
@@ -873,6 +862,32 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
                   })}
                 </div>
               )}
+
+              {/* Official Admin Catalog & Listing Info */}
+              <div className="bg-gradient-to-r from-amber-50 to-[#FAF7F2] border border-[#BA7E44]/20 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4 mt-6">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-white text-[#BA7E44] flex items-center justify-center shrink-0 shadow-xs border border-amber-200">
+                    <Store className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-bold text-[#1A1D23]">Have products you want featured on FastDL?</h4>
+                    <p className="text-xs text-gray-600 mt-0.5">
+                      To prevent fraud and protect buyers, all marketplace items are inspected and published exclusively by Admin. Contact customer care to submit your stock.
+                    </p>
+                    <div className="text-xs font-semibold text-[#BA7E44] mt-1.5 flex items-center gap-1.5">
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>support@fastdlexpress.com</span>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowListingModal(true)}
+                  className="px-4 py-2 rounded-xl bg-[#BA7E44] hover:bg-[#9C6230] text-white text-xs font-bold shrink-0 shadow-xs transition-colors"
+                >
+                  Contact Customer Care
+                </button>
+              </div>
             </>
           ) : activeTab === 'orders' ? (
             <div className="space-y-4">
@@ -1067,634 +1082,68 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
               )}
             </div>
           ) : (
-            /* SELL / VENDOR HUB TAB (STRICT VERIFICATION GATE — NO PHONE NUMBER UPLOAD) */
+            /* CUSTOMER CARE PRODUCT LISTING DESK (ONLY ADMIN POSTS PRODUCTS) */
             <div className="space-y-4">
-              {!myVendorApp || myVendorApp.status === 'rejected' ? (
-                <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-100 space-y-4">
-                  <div className="rounded-xl bg-[#FAF7F2] border border-[#BA7E44]/25 p-3.5 flex items-start gap-3">
-                    <Lock className="w-5 h-5 text-[#9C6230] shrink-0 mt-0.5" />
-                    <div className="text-xs text-[#4A3525] space-y-1">
-                      <div className="font-bold text-sm text-[#1A1D23]">
-                        Admin Store Approval Required Before Uploading Products
-                      </div>
-                      <p>
-                        To prevent scams, product upload stays locked until you apply as a vendor with valid ID, store address, and storefront proof (no phone number upload required), and Admin approves your store. Buyer payments settle directly into your FDL Wallet after delivery.
-                      </p>
-                      {myVendorApp?.status === 'rejected' && (
-                        <p className="text-red-700 font-semibold pt-1">
-                          Previous Review Note: {myVendorApp.rejectionReason || 'Proof documents unclear — please resubmit.'}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  <form onSubmit={handleSubmitVendorApplication} className="space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-semibold text-gray-600 mb-1">
-                          Store / Business Name *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={storeName}
-                          onChange={(e) => setStoreName(e.target.value)}
-                          placeholder="e.g. Lagos Gadget Hub"
-                          className="w-full h-10 px-3 rounded-xl bg-[#F4F6F8] text-sm outline-none focus:ring-2 focus:ring-[#BA7E44]"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-gray-600 mb-1">
-                          Primary Store Category *
-                        </label>
-                        <select
-                          value={vendorCategory}
-                          onChange={(e) => setVendorCategory(e.target.value)}
-                          className="w-full h-10 px-3 rounded-xl bg-[#F4F6F8] text-sm outline-none focus:ring-2 focus:ring-[#BA7E44]"
-                        >
-                          {MARKET_CATEGORIES.filter((c) => c !== 'All').map((cat) => (
-                            <option key={cat} value={cat}>
-                              {cat}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-gray-600 mb-1">
-                          Proof ID Type &amp; Number *
-                        </label>
-                        <div className="flex gap-2">
-                          <select
-                            value={idType}
-                            onChange={(e) => setIdType(e.target.value as 'NIN' | 'BVN' | 'Govt ID' | 'CAC')}
-                            className="h-10 px-2.5 rounded-xl bg-[#F4F6F8] text-xs font-semibold outline-none"
-                          >
-                            <option value="NIN">NIN</option>
-                            <option value="BVN">BVN</option>
-                            <option value="CAC">CAC</option>
-                            <option value="Govt ID">Govt ID</option>
-                          </select>
-                          <input
-                            type="text"
-                            required
-                            value={idNumber}
-                            onChange={(e) => setIdNumber(e.target.value)}
-                            placeholder="ID / RC number"
-                            className="flex-1 h-10 px-3 rounded-xl bg-[#F4F6F8] text-sm font-mono-tabular outline-none focus:ring-2 focus:ring-[#BA7E44]"
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-xs font-semibold text-gray-600">
-                          Physical Store / Dispatch Address *
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => void handleCaptureVendorGps()}
-                          className="text-[11px] font-bold text-[#9C6230] hover:underline inline-flex items-center gap-1"
-                        >
-                          <Crosshair className="w-3 h-3" />
-                          {pickupCoords
-                            ? `Store GPS Saved (${pickupCoords.lat.toFixed(3)}, ${pickupCoords.lng.toFixed(3)})`
-                            : 'Pin Store GPS (Optional)'}
-                        </button>
-                      </div>
-                      <input
-                        type="text"
-                        required
-                        value={businessAddress}
-                        onChange={(e) => setBusinessAddress(e.target.value)}
-                        placeholder="Shop 14, Computer Village, Ikeja, Lagos"
-                        className="w-full h-10 px-3 rounded-xl bg-[#F4F6F8] text-sm outline-none focus:ring-2 focus:ring-[#BA7E44]"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">
-                        About Your Store &amp; Products
-                      </label>
-                      <textarea
-                        rows={2}
-                        value={businessDescription}
-                        onChange={(e) => setBusinessDescription(e.target.value)}
-                        placeholder="Describe what you sell and how quickly you deliver..."
-                        className="w-full p-3 rounded-xl bg-[#F4F6F8] text-sm outline-none focus:ring-2 focus:ring-[#BA7E44]"
-                      />
-                    </div>
-
-                    {/* Proof Documents Uploads */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <label className="p-3 rounded-xl border border-dashed border-gray-300 bg-[#F8FAFC] hover:bg-[#FAF7F2] cursor-pointer block">
-                        <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#1A1D23]">
-                          <span className="flex items-center gap-2">
-                            {uploadingField === 'vendor_id' ? (
-                              <Loader2 className="w-4 h-4 text-[#BA7E44] animate-spin" />
-                            ) : (
-                              <Upload className="w-4 h-4 text-[#BA7E44]" />
-                            )}
-                            <span>1. Government ID / CAC Photo *</span>
-                          </span>
-                          {idDocImageDataUrl && uploadingField !== 'vendor_id' && (
-                            <span className="text-[10px] font-bold text-emerald-700">Uploaded</span>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-gray-500 mt-0.5">
-                          {uploadingField === 'vendor_id'
-                            ? 'Uploading securely to cloud storage...'
-                            : "NIN slip, Voter's card, Driver's license, or CAC document"}
-                        </p>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="sr-only"
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            e.target.value = '';
-                            void handleFileUpload(file, 'vendor_id', setIdDocImageDataUrl);
-                          }}
-                        />
-                        {idDocImageDataUrl && (
-                          <img
-                            src={idDocImageDataUrl}
-                            alt="ID Proof preview"
-                            referrerPolicy="no-referrer"
-                            className="mt-2 h-28 w-full object-cover rounded-lg border border-gray-200"
-                          />
-                        )}
-                      </label>
-
-                      <label className="p-3 rounded-xl border border-dashed border-gray-300 bg-[#F8FAFC] hover:bg-[#FAF7F2] cursor-pointer block">
-                        <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#1A1D23]">
-                          <span className="flex items-center gap-2">
-                            {uploadingField === 'vendor_store' ? (
-                              <Loader2 className="w-4 h-4 text-[#BA7E44] animate-spin" />
-                            ) : (
-                              <Upload className="w-4 h-4 text-[#BA7E44]" />
-                            )}
-                            <span>2. Storefront / Inventory Proof Photo *</span>
-                          </span>
-                          {storeProofImageDataUrl && uploadingField !== 'vendor_store' && (
-                            <span className="text-[10px] font-bold text-emerald-700">Uploaded</span>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-gray-500 mt-0.5">
-                          {uploadingField === 'vendor_store'
-                            ? 'Uploading securely to cloud storage...'
-                            : 'Photo of your physical shop, stock, or business signboard'}
-                        </p>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="sr-only"
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            e.target.value = '';
-                            void handleFileUpload(file, 'vendor_store', setStoreProofImageDataUrl);
-                          }}
-                        />
-                        {storeProofImageDataUrl && (
-                          <img
-                            src={storeProofImageDataUrl}
-                            alt="Store proof preview"
-                            referrerPolicy="no-referrer"
-                            className="mt-2 h-28 w-full object-cover rounded-lg border border-gray-200"
-                          />
-                        )}
-                      </label>
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={submittingVendorApp || uploadingField !== null}
-                      className="w-full h-11 rounded-xl bg-[#BA7E44] hover:bg-[#9C6230] disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2"
-                    >
-                      {submittingVendorApp ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          Submitting Proof Documents...
-                        </>
-                      ) : (
-                        <>
-                          <FileCheck2 className="w-4 h-4" />
-                          Submit Vendor Application for Admin Approval
-                        </>
-                      )}
-                    </button>
-                  </form>
+              <div className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-100 text-center max-w-2xl mx-auto shadow-xs space-y-5">
+                <div className="w-16 h-16 rounded-2xl bg-[#FAF7F2] text-[#BA7E44] flex items-center justify-center mx-auto border border-[#BA7E44]/20 shadow-xs">
+                  <ShieldCheck className="w-8 h-8" />
                 </div>
-              ) : myVendorApp.status === 'pending' ? (
-                /* GATE LOCKED WHILE ADMIN REVIEWS */
-                <div className="bg-white rounded-2xl p-6 sm:p-8 border border-amber-200 text-center space-y-3">
-                  <div className="w-14 h-14 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
-                    <Clock className="w-7 h-7" />
-                  </div>
-                  <h3 className="text-base font-bold text-[#1A1D23]">
-                    Vendor Verification Under Admin Review
-                  </h3>
-                  <p className="text-xs text-gray-600 max-w-md mx-auto leading-relaxed">
-                    We received your proof documents for <strong>{myVendorApp.storeName}</strong>. To keep FDL Marketplace scam-free, the Product Upload page stays locked until Admin approves your store.
+                <div className="space-y-2">
+                  <span className="px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 text-xs font-bold uppercase tracking-wider inline-flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Verified Official Marketplace
+                  </span>
+                  <h2 className="text-xl sm:text-2xl font-extrabold text-[#1A1D23]">
+                    Only Admin Directly Posts Products
+                  </h2>
+                  <p className="text-xs sm:text-sm text-gray-600 leading-relaxed max-w-lg mx-auto">
+                    To maintain strict buyer protection and prevent unverified listings, all marketplace products are curated and uploaded solely by the FastDL Express administrative team.
                   </p>
-                  <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-50 text-amber-800 text-xs font-bold">
-                    <Lock className="w-3.5 h-3.5" />
-                    Product Upload Locked · Status: Pending Admin Approval
+                </div>
+
+                <div className="p-4 sm:p-5 rounded-2xl bg-[#F8FAFC] border border-gray-200 text-left space-y-3">
+                  <div className="text-xs sm:text-sm font-bold text-[#1A1D23] flex items-center gap-2">
+                    <Mail className="w-4 h-4 text-[#BA7E44]" />
+                    <span>Have products you want featured on FastDL Marketplace?</span>
+                  </div>
+                  <p className="text-xs text-gray-600 leading-relaxed">
+                    Contact our official Customer Service desk with your product catalog, clear photos, specs, and retail prices. Once inspected, our Admin team will publish your items for customers nationwide.
+                  </p>
+                  <div className="pt-2 flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-xl border border-gray-200">
+                    <div>
+                      <div className="text-[11px] text-gray-500 font-medium">Customer Service Email</div>
+                      <div className="text-sm font-bold text-[#BA7E44] select-all">support@fastdlexpress.com</div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText('support@fastdlexpress.com');
+                          setCopiedEmail(true);
+                          setTimeout(() => setCopiedEmail(false), 2500);
+                          onNotify('Customer Service email copied!');
+                        }}
+                        className="px-3.5 h-9 rounded-xl bg-gray-100 hover:bg-gray-200 text-[#1A1D23] text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        {copiedEmail ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedEmail ? 'Copied' : 'Copy'}</span>
+                      </button>
+                      <a
+                        href="mailto:support@fastdlexpress.com?subject=FastDL%20Marketplace%20Product%20Listing%20Request&body=Hello%20FastDL%20Team%2C%0A%0AI%20would%20like%20to%20submit%20my%20products%20for%20official%20listing%20on%20FastDL%20Marketplace.%0A%0AStore%20%2F%20Brand%20Name%3A%0APhone%20Number%3A%0ALocation%3A%0AProduct%20Title%3A%0APrice%20(NGN)%3A%0A%0AThank%20you!"
+                        className="px-4 h-9 rounded-xl bg-[#BA7E44] hover:bg-[#9C6230] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>Send Mail</span>
+                      </a>
+                    </div>
                   </div>
                 </div>
-              ) : (
-                /* APPROVED VENDOR — PRODUCT UPLOAD UNLOCKED + INCOMING LIVE LOCATION ORDERS */
-                <>
-                  <div className="bg-white rounded-2xl p-4 border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <span className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
-                        <CheckCircle2 className="w-5 h-5" />
-                      </span>
-                      <div>
-                        <div className="text-sm font-bold text-[#1A1D23]">
-                          Verified Store Unlocked: {myVendorApp.storeName}
-                        </div>
-                        <div className="text-xs text-gray-500">
-                          {myVendorApp.businessAddress} · Buyer payments credit directly to your FDL Wallet
-                        </div>
-                      </div>
-                    </div>
-                    <span className="px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold">
-                      Admin Approved Vendor
-                    </span>
-                  </div>
 
-                  {/* Upload Product Form */}
-                  <form
-                    onSubmit={handleSubmitProduct}
-                    className="bg-white rounded-2xl p-4 border border-gray-100 space-y-3"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="text-sm font-bold text-[#1A1D23] flex items-center gap-1.5">
-                        <Plus className="w-4 h-4 text-[#BA7E44]" />
-                        Upload Product to Store
-                      </h3>
-                      <span className="text-[11px] font-semibold text-[#9C6230]">
-                        Admin approves before publishing to Marketplace
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                      <div className="sm:col-span-2">
-                        <label className="block text-xs font-semibold text-gray-600 mb-1">
-                          Product Name *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={prodTitle}
-                          onChange={(e) => setProdTitle(e.target.value)}
-                          placeholder="e.g. Samsung Galaxy A55 256GB"
-                          className="w-full h-10 px-3 rounded-xl bg-[#F4F6F8] text-sm outline-none focus:ring-2 focus:ring-[#BA7E44]"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-gray-600 mb-1">
-                          Price (₦) *
-                        </label>
-                        <input
-                          type="number"
-                          required
-                          min={100}
-                          value={prodPrice}
-                          onChange={(e) => setProdPrice(e.target.value)}
-                          placeholder="45000"
-                          className="w-full h-10 px-3 rounded-xl bg-[#F4F6F8] text-sm font-bold tabular-nums outline-none focus:ring-2 focus:ring-[#BA7E44]"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-gray-600 mb-1">
-                          Stock Qty *
-                        </label>
-                        <input
-                          type="number"
-                          required
-                          min={1}
-                          value={prodStock}
-                          onChange={(e) => setProdStock(e.target.value)}
-                          className="w-full h-10 px-3 rounded-xl bg-[#F4F6F8] text-sm tabular-nums outline-none focus:ring-2 focus:ring-[#BA7E44]"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-semibold text-gray-600 mb-1">
-                          Category
-                        </label>
-                        <select
-                          value={prodCategory}
-                          onChange={(e) => setProdCategory(e.target.value)}
-                          className="w-full h-10 px-3 rounded-xl bg-[#F4F6F8] text-sm outline-none"
-                        >
-                          {MARKET_CATEGORIES.filter((c) => c !== 'All').map((cat) => (
-                            <option key={cat} value={cat}>
-                              {cat}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-gray-600 mb-1">
-                          Delivery Promise
-                        </label>
-                        <input
-                          type="text"
-                          value={prodDeliveryNote}
-                          onChange={(e) => setProdDeliveryNote(e.target.value)}
-                          className="w-full h-10 px-3 rounded-xl bg-[#F4F6F8] text-sm outline-none"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">
-                        Description &amp; Specifications *
-                      </label>
-                      <textarea
-                        required
-                        rows={2}
-                        value={prodDescription}
-                        onChange={(e) => setProdDescription(e.target.value)}
-                        placeholder="Condition, warranty, accessories included..."
-                        className="w-full p-3 rounded-xl bg-[#F4F6F8] text-sm outline-none focus:ring-2 focus:ring-[#BA7E44]"
-                      />
-                    </div>
-
-                    <div className="p-3 rounded-xl border border-dashed border-gray-300 bg-[#F8FAFC] hover:bg-[#FAF7F2] flex items-center justify-between gap-3">
-                      <label className="flex items-center gap-2.5 text-xs cursor-pointer flex-1 min-w-0">
-                        {uploadingField === 'product' ? (
-                          <Loader2 className="w-4 h-4 text-[#BA7E44] animate-spin shrink-0" />
-                        ) : (
-                          <Upload className="w-4 h-4 text-[#BA7E44] shrink-0" />
-                        )}
-                        <div className="min-w-0">
-                          <div className="font-bold text-[#1A1D23]">
-                            {uploadingField === 'product'
-                              ? 'Uploading Product Photo...'
-                              : prodImageDataUrl
-                              ? 'Product Photo Uploaded (Tap to Change)'
-                              : 'Upload Product Photo *'}
-                          </div>
-                          <div className="text-[11px] text-gray-500 truncate">
-                            {prodImageDataUrl.startsWith('https://')
-                              ? 'Hosted cleanly for instant buyer viewing'
-                              : 'Clear photo of your actual item in stock (JPG/PNG/WebP)'}
-                          </div>
-                        </div>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="sr-only"
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            e.target.value = '';
-                            void handleFileUpload(file, 'product', setProdImageDataUrl);
-                          }}
-                        />
-                      </label>
-                      {prodImageDataUrl && (
-                        <div className="flex items-center gap-2 shrink-0">
-                          <img
-                            src={prodImageDataUrl}
-                            alt="Product preview"
-                            referrerPolicy="no-referrer"
-                            className="w-14 h-14 object-cover rounded-lg border border-gray-200"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setProdImageDataUrl('')}
-                            aria-label="Remove product photo"
-                            className="w-7 h-7 rounded-full bg-gray-200/80 hover:bg-red-100 text-gray-600 hover:text-red-600 flex items-center justify-center"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={submittingProduct || uploadingField === 'product'}
-                      className="w-full h-10 rounded-xl bg-[#BA7E44] hover:bg-[#9C6230] disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-2"
-                    >
-                      {submittingProduct ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          Submitting to Admin...
-                        </>
-                      ) : uploadingField === 'product' ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          Uploading Product Photo...
-                        </>
-                      ) : (
-                        'Submit Product for Admin Publishing'
-                      )}
-                    </button>
-                  </form>
-
-                  {/* Incoming Orders with Live Buyer Map */}
-                  <div className="bg-white rounded-2xl p-4 border border-gray-100 space-y-3">
-                    <h3 className="text-sm font-bold text-[#1A1D23] flex items-center gap-1.5">
-                      <MapPin className="w-4 h-4 text-[#BA7E44]" />
-                      Incoming Orders &amp; Buyer Live Locations ({vendorOrders.length})
-                    </h3>
-
-                    {vendorOrders.length === 0 ? (
-                      <p className="text-xs text-gray-500 py-3">
-                        No buyer orders yet. Once Admin publishes your products, customers can order with Delivery Before Payment and share their live location here.
-                      </p>
-                    ) : (
-                      <div className="space-y-3">
-                        {vendorOrders.map((ord) => {
-                          const buyerPt =
-                            ord.liveLocation?.lat !== null && ord.liveLocation?.lng !== null
-                              ? { lat: ord.liveLocation.lat, lng: ord.liveLocation.lng }
-                              : null;
-                          const vendorPt =
-                            ord.vendorLat && ord.vendorLng
-                              ? { lat: ord.vendorLat, lng: ord.vendorLng }
-                              : null;
-                          const openOrder =
-                            ord.status === 'awaiting_delivery' || ord.status === 'out_for_delivery';
-
-                          return (
-                            <div
-                              key={ord.id}
-                              className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-gray-200 space-y-2.5"
-                            >
-                              <div className="flex flex-wrap items-start justify-between gap-2">
-                                <div>
-                                  <div className="text-xs font-bold text-[#1A1D23]">
-                                    {ord.quantity}x {ord.productTitle} · {formatNaira(ord.totalAmount)}
-                                  </div>
-                                  <div className="text-[11px] text-gray-600 mt-0.5">
-                                    Buyer: <strong>{ord.buyerName}</strong> ·{' '}
-                                    {ord.status === 'delivered_paid'
-                                      ? 'Credited to your FDL Wallet ✅'
-                                      : 'Pays into your FDL Wallet on delivery'}
-                                  </div>
-                                  <div className="text-[11px] text-gray-500">
-                                    Note: {ord.deliveryAddressNote}
-                                  </div>
-                                </div>
-                                <span
-                                  className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-bold ${
-                                    ord.status === 'delivered_paid'
-                                      ? 'bg-emerald-100 text-emerald-800'
-                                      : ord.status === 'out_for_delivery'
-                                      ? 'bg-amber-100 text-amber-800'
-                                      : ord.status === 'cancelled'
-                                      ? 'bg-gray-200 text-gray-600'
-                                      : 'bg-[#F5EBDD] text-[#9C6230]'
-                                  }`}
-                                >
-                                  {ord.status === 'delivered_paid'
-                                    ? 'Delivered & Paid to Wallet'
-                                    : ord.status === 'out_for_delivery'
-                                    ? 'Out for Delivery'
-                                    : ord.status === 'cancelled'
-                                    ? 'Cancelled'
-                                    : 'Awaiting Dispatch'}
-                                </span>
-                              </div>
-
-                              {openOrder && (
-                                <LiveLocationMap
-                                  buyerLocation={buyerPt}
-                                  buyerLabel={`${ord.buyerName} (Live Delivery Pin)`}
-                                  buyerUpdatedAt={ord.liveLocation.updatedAt}
-                                  buyerAccuracy={ord.liveLocation.accuracy}
-                                  liveActive={Boolean(ord.liveLocation.active)}
-                                  vendorLocation={vendorPt}
-                                  vendorLabel={ord.storeName}
-                                  heightClassName="h-[220px] sm:h-[260px]"
-                                />
-                              )}
-
-                              {openOrder && (
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <span className="text-[11px] font-medium text-gray-600">
-                                    {ord.liveLocation.active
-                                      ? 'Buyer is actively streaming live location'
-                                      : 'Using buyer last shared GPS pin'}
-                                  </span>
-                                  <div className="flex items-center gap-2">
-                                    {ord.status === 'awaiting_delivery' && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          void dispatchMarketplaceOrderApi(ord.id).then(() =>
-                                            loadFeed(true)
-                                          )
-                                        }
-                                        className="px-3.5 h-8 rounded-lg bg-[#BA7E44] hover:bg-[#9C6230] text-white text-xs font-bold"
-                                      >
-                                        Mark Out for Delivery
-                                      </button>
-                                    )}
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* My Store Products Status List */}
-                  <div className="bg-white rounded-2xl p-4 border border-gray-100 space-y-2.5">
-                    <h3 className="text-sm font-bold text-[#1A1D23]">
-                      My Uploaded Products ({myProducts.length})
-                    </h3>
-                    {myProducts.length === 0 ? (
-                      <p className="text-xs text-gray-500">No products uploaded yet.</p>
-                    ) : (
-                      <div className="divide-y divide-gray-100">
-                        {myProducts.map((p) => (
-                          <div
-                            key={p.id}
-                            className="py-2.5 flex items-center justify-between gap-3"
-                          >
-                            <div className="flex items-center gap-3 min-w-0">
-                              {p.imageDataUrl && !brokenImageUrls[p.imageDataUrl] ? (
-                                <img
-                                  src={p.imageDataUrl}
-                                  alt={p.title}
-                                  loading="lazy"
-                                  referrerPolicy="no-referrer"
-                                  onError={() =>
-                                    setBrokenImageUrls((prev) => ({
-                                      ...prev,
-                                      [p.imageDataUrl!]: true,
-                                    }))
-                                  }
-                                  className="w-11 h-11 rounded-xl object-cover border border-gray-100 shrink-0"
-                                />
-                              ) : (
-                                <div className="w-11 h-11 rounded-xl bg-[#FAF7F2] text-[#BA7E44] flex items-center justify-center shrink-0">
-                                  <ShoppingBag className="w-5 h-5" />
-                                </div>
-                              )}
-                              <div className="min-w-0">
-                                <div className="text-xs font-bold text-[#1A1D23] truncate">
-                                  {p.title}
-                                </div>
-                                <div className="text-[11px] text-gray-500 tabular-nums">
-                                  {formatNaira(p.price)} · Stock: {p.stock}
-                                </div>
-                                {p.status === 'rejected' && p.rejectionReason && (
-                                  <div className="text-[11px] text-red-600">{p.rejectionReason}</div>
-                                )}
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span
-                                className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold ${
-                                  p.status === 'approved'
-                                    ? 'bg-emerald-50 text-emerald-700'
-                                    : p.status === 'rejected'
-                                    ? 'bg-red-50 text-red-700'
-                                    : 'bg-amber-50 text-amber-800'
-                                }`}
-                              >
-                                {p.status === 'approved'
-                                  ? 'Published to Market'
-                                  : p.status === 'rejected'
-                                  ? 'Rejected'
-                                  : 'Pending Admin Publish'}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void deleteMarketplaceProductApi(p.id).then(() => loadFeed(true))
-                                }
-                                aria-label="Delete product"
-                                className="w-8 h-8 rounded-lg hover:bg-red-50 text-red-500 flex items-center justify-center"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
+                <div className="text-[11px] text-gray-500 flex items-center justify-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>100% Anti-Scam Policy · Payment Released Only After Delivery</span>
+                </div>
+              </div>
             </div>
           )}
         </div>
@@ -2058,6 +1507,80 @@ export const MarketplacePage: React.FC<MarketplacePageProps> = ({
               )}
             </button>
           </form>
+        </div>
+      )}
+
+      {/* Customer Service Product Submission Modal */}
+      {showListingModal && (
+        <div className="fixed inset-0 z-[70] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-gray-100 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-xl bg-amber-50 text-[#BA7E44] flex items-center justify-center">
+                  <Store className="w-5 h-5" />
+                </div>
+                <h3 className="text-base font-bold text-[#1A1D23]">Submit Products to Marketplace</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowListingModal(false)}
+                className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-500"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-gray-600 leading-relaxed">
+              To guarantee zero scams and protect buyers across Nigeria, <strong>only FastDL Express Admin</strong> publishes verified products directly.
+            </p>
+
+            <div className="p-4 rounded-2xl bg-[#FAF7F2] border border-[#BA7E44]/20 space-y-2">
+              <div className="text-xs font-bold text-[#1A1D23]">How to get your items listed:</div>
+              <ul className="text-xs text-gray-600 space-y-1 list-disc list-inside">
+                <li>Send your store name &amp; location</li>
+                <li>Clear product photos (JPG/PNG)</li>
+                <li>Item specifications &amp; condition</li>
+                <li>Retail price (NGN) and stock count</li>
+              </ul>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-200 flex items-center justify-between gap-3">
+              <div>
+                <div className="text-[10.5px] font-semibold text-gray-500 uppercase tracking-wider">Official Email</div>
+                <div className="text-sm font-bold text-[#BA7E44] select-all">support@fastdlexpress.com</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText('support@fastdlexpress.com');
+                  setCopiedEmail(true);
+                  setTimeout(() => setCopiedEmail(false), 2500);
+                  onNotify('Email copied to clipboard!');
+                }}
+                className="px-3 h-8 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 text-xs font-bold text-gray-700 flex items-center gap-1.5 shadow-2xs"
+              >
+                {copiedEmail ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedEmail ? 'Copied' : 'Copy'}</span>
+              </button>
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowListingModal(false)}
+                className="flex-1 h-10 rounded-xl bg-gray-100 hover:bg-gray-200 text-xs font-bold text-gray-700"
+              >
+                Close
+              </button>
+              <a
+                href="mailto:support@fastdlexpress.com?subject=FastDL%20Marketplace%20Product%20Listing%20Request&body=Hello%20FastDL%20Team%2C%0A%0AI%20would%20like%20to%20list%20my%20products%20on%20FastDL%20Marketplace.%0A%0AStore%20Name%3A%0AContact%20Phone%3A%0ACity%20%2F%20Address%3A%0AItems%20to%20List%3A%0APrice%20Range%3A%0A%0AThank%20you!"
+                className="flex-1 h-10 rounded-xl bg-[#BA7E44] hover:bg-[#9C6230] text-xs font-bold text-white flex items-center justify-center gap-1.5 shadow-xs"
+              >
+                <Mail className="w-3.5 h-3.5" />
+                <span>Send Mail</span>
+              </a>
+            </div>
+          </div>
         </div>
       )}
     </div>

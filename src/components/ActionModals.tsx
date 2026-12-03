@@ -273,7 +273,7 @@ const ModalBody: React.FC<ActionModalsProps> = (props) => {
             <Store className="w-8 h-8 text-[#BA7E44]" />
           </div>
           <p className="text-[13px] text-gray-600 leading-relaxed">
-            Accept real customer bank transfers straight into your E&amp;M Pay funding account or apply as an Admin-verified vendor on the Delivery-Before-Payment Marketplace.
+            Accept real customer bank transfers straight into your E&amp;M Pay funding account or shop curated FDL Marketplace items with Pay-from-Balance after delivery. To feature your products, contact Customer Service.
           </p>
           <div className="space-y-2.5">
             <button
@@ -285,11 +285,11 @@ const ModalBody: React.FC<ActionModalsProps> = (props) => {
             </button>
             <button
               type="button"
-              onClick={() => onOpenModal({ kind: 'marketplace', initialTab: 'sell' })}
+              onClick={() => onOpenModal({ kind: 'marketplace', initialTab: 'explore' })}
               className="w-full h-11 rounded-xl bg-[#F5EBDD] hover:bg-[#EBDDC9] text-[#9C6230] text-sm font-semibold transition-colors flex items-center justify-center gap-2"
             >
               <ShoppingBag className="w-4 h-4" />
-              Open Verified Seller Portal
+              Browse FDL Marketplace
             </button>
           </div>
         </div>

@@ -28,7 +28,9 @@ import {
   ShieldCheck,
   ShoppingBag,
   SlidersHorizontal,
+  Sparkles,
   Store,
+  Tag,
   Trash2,
   TrendingUp,
   Upload,
@@ -71,9 +73,11 @@ import {
   updateRewardsPromoApi,
   runAdminStampDutyApi,
   uploadMarketplaceImageApi,
+  type HomeBannerItem,
   type PromoOfferCard,
   type RewardsPromoSettings,
   type StampDutySettings,
+  type StoredVoucher,
   type VtuCarrierId,
   type VtuMarkupRule,
   type VtuProviderId,
@@ -230,6 +234,25 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const [newOfferButton, setNewOfferButton] = useState('Claim Now');
   const [newOfferTheme, setNewOfferTheme] = useState<PromoOfferCard['cardTheme']>('gold');
   const [newOfferAction, setNewOfferAction] = useState<PromoOfferCard['targetAction']>('airtime');
+
+  // Homepage Promotional Banners Form State
+  const [newBannerBadge, setNewBannerBadge] = useState('HOT PROMO');
+  const [newBannerTitle, setNewBannerTitle] = useState('');
+  const [newBannerDesc, setNewBannerDesc] = useState('');
+  const [newBannerActionLabel, setNewBannerActionLabel] = useState('Explore Now');
+  const [newBannerActionModal, setNewBannerActionModal] = useState<HomeBannerItem['actionModal']>('bills_airtime');
+  const [newBannerBg, setNewBannerBg] = useState('from-[#2D1B0E] via-[#4A2D16] to-[#7A4B22]');
+  const [newBannerVisibleToAll, setNewBannerVisibleToAll] = useState(true);
+  const [newBannerTargetPhones, setNewBannerTargetPhones] = useState('');
+
+  // Discount Vouchers & Coupons Form State
+  const [newVoucherCode, setNewVoucherCode] = useState('');
+  const [newVoucherTitle, setNewVoucherTitle] = useState('');
+  const [newVoucherType, setNewVoucherType] = useState<StoredVoucher['type']>('airtime');
+  const [newVoucherDiscount, setNewVoucherDiscount] = useState('10');
+  const [newVoucherMinSpend, setNewVoucherMinSpend] = useState('100');
+  const [newVoucherVisibleToAll, setNewVoucherVisibleToAll] = useState(true);
+  const [newVoucherTargetPhones, setNewVoucherTargetPhones] = useState('');
   const [flwBalance, setFlwBalance] = useState<{
     availableBalance: number;
     ledgerBalance: number;
@@ -252,6 +275,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   const [expandedTransferRef, setExpandedTransferRef] = useState<string | null>(null);
   const [verifyingMoneyRef, setVerifyingMoneyRef] = useState<string | null>(null);
   const [resolvingTicketId, setResolvingTicketId] = useState<string | null>(null);
+  const [customerSort, setCustomerSort] = useState<'rate' | 'balance' | 'name'>('rate');
 
   // Verified Marketplace moderation state
   const [mktOverview, setMktOverview] = useState<AdminMarketplaceOverviewResponse | null>(null);
@@ -322,8 +346,10 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
 
   const inspectAdminEmail = async (emailToCheck: string, silentIfInvalid = false) => {
     const clean = emailToCheck.trim().toLowerCase();
-    if (!clean || !clean.includes('@')) {
-      if (!silentIfInvalid) setAuthError('Enter your authorized administrator email.');
+    const digits = clean.replace(/\D/g, '');
+    const isPhone = digits.length >= 10 && (digits.startsWith('0') || digits.startsWith('234'));
+    if (!clean || (!clean.includes('@') && !isPhone)) {
+      if (!silentIfInvalid) setAuthError('Enter your authorized administrator email or phone number.');
       return false;
     }
     setStatusLoading(true);
@@ -332,7 +358,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
       const res = await checkAdminEmailStatusApi(clean);
       if (!res.ok) {
         if (!silentIfInvalid) {
-          setAuthError(res.data.error || 'This email is not authorized for E&M Pay Admin access.');
+          setAuthError(res.data.error || 'This account is not authorized for Admin access.');
         }
         setEmailVerifiedStep(false);
         return false;
@@ -500,13 +526,15 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
           setAuthError(res.data.error || 'Unable to complete initial admin setup.');
           return;
         }
-        setAdminToken(res.data.adminToken);
+        const token = res.data.adminToken;
+        setAdminToken(token);
         setClaimed(true);
-        await loadOverview(res.data.adminToken);
+        setUnlocking(false);
+        void loadOverview(token);
+        return;
       } finally {
         setUnlocking(false);
       }
-      return;
     }
 
     if (!passcodeInput.trim()) {
@@ -520,11 +548,13 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
         passcode: passcodeInput.trim(),
       });
       if (!res.ok || !res.data.adminToken) {
-        setAuthError(res.data.error || 'Invalid admin email or passcode.');
+        setAuthError(res.data.error || 'Invalid admin passcode or unauthorized account.');
         return;
       }
-      setAdminToken(res.data.adminToken);
-      await loadOverview(res.data.adminToken);
+      const token = res.data.adminToken;
+      setAdminToken(token);
+      setUnlocking(false);
+      void loadOverview(token);
     } finally {
       setUnlocking(false);
     }
@@ -1010,18 +1040,24 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
   }, [appOverview?.transfers, transferStatusFilter]);
 
   const filteredUsers = useMemo(() => {
-    const list = appOverview?.users ?? [];
+    const list = [...(appOverview?.users ?? [])];
     const q = customerSearch.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
-      (u) =>
-        u.fullName.toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q) ||
-        u.phone.toLowerCase().includes(q) ||
-        u.accountNumber.toLowerCase().includes(q) ||
-        u.virtualAccountNumber.toLowerCase().includes(q)
-    );
-  }, [appOverview?.users, customerSearch]);
+    const filtered = q
+      ? list.filter(
+          (u) =>
+            u.fullName.toLowerCase().includes(q) ||
+            u.email.toLowerCase().includes(q) ||
+            u.phone.toLowerCase().includes(q) ||
+            u.accountNumber.toLowerCase().includes(q) ||
+            u.virtualAccountNumber.toLowerCase().includes(q)
+        )
+      : list;
+    return filtered.sort((a, b) => {
+      if (customerSort === 'balance') return b.balance - a.balance;
+      if (customerSort === 'name') return a.fullName.localeCompare(b.fullName);
+      return (b.transactionRateScore ?? 0) - (a.transactionRateScore ?? 0) || b.balance - a.balance;
+    });
+  }, [appOverview?.users, customerSearch, customerSort]);
 
   return (
     <div className="fixed inset-0 z-[70] bg-slate-900/35 flex items-center justify-center p-2 sm:p-6 overflow-y-auto pointer-events-auto">
@@ -1102,7 +1138,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-xs font-semibold text-gray-600">
-                    Administrator Email
+                    Administrator Email or Phone
                   </label>
                   {emailVerifiedStep && (
                     <button
@@ -1121,14 +1157,14 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                   )}
                 </div>
                 <input
-                  type="email"
+                  type="text"
                   value={adminEmailInput}
                   disabled={emailVerifiedStep}
                   onChange={(e) => {
                     setAdminEmailInput(e.target.value);
                     setAuthError('');
                   }}
-                  placeholder="Enter admin email"
+                  placeholder="e.g. 08124890070 or godswille922@gmail.com"
                   autoFocus={!emailVerifiedStep}
                   className="w-full h-11 px-3.5 rounded-xl bg-[#F4F6F8] text-sm font-medium outline-none focus:ring-2 focus:ring-[#BA7E44] disabled:opacity-75"
                 />
@@ -1219,7 +1255,7 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                     Verifying...
                   </>
                 ) : !emailVerifiedStep ? (
-                  'Continue with Admin Email'
+                  'Continue with Admin Account'
                 ) : claimed ? (
                   'Sign In to Admin Console'
                 ) : (
@@ -2457,6 +2493,704 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       </button>
                     </div>
                   </div>
+
+                  {/* Homepage Promotional Banners Control */}
+                  <div className="bg-white rounded-2xl p-4 border border-gray-100 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-[#1A1D23] flex items-center gap-1.5">
+                          <Sparkles className="w-4 h-4 text-[#BA7E44]" />
+                          Homepage Promotional Banners ({(promoSettings.homeBanners ?? []).length})
+                        </h3>
+                        <p className="text-[11.5px] text-gray-500">
+                          Edit promotional banners displayed on the Homepage Dashboard. Choose whether to make them visible to all users or specific customer phone numbers.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingPromo}
+                        onClick={() => void handleSavePromoSettings()}
+                        className="px-3.5 h-8 rounded-full bg-[#BA7E44] hover:bg-[#9C6230] text-white text-xs font-bold disabled:opacity-60"
+                      >
+                        {savingPromo ? 'Saving...' : 'Save Homepage Banners'}
+                      </button>
+                    </div>
+
+                    {/* Existing Home Banners */}
+                    <div className="space-y-3">
+                      {(promoSettings.homeBanners ?? []).map((banner) => (
+                        <div
+                          key={banner.id}
+                          className={`rounded-2xl p-3.5 border space-y-3 ${
+                            banner.enabled
+                              ? 'bg-[#FAF7F2] border-[#BA7E44]/25'
+                              : 'bg-gray-50 border-gray-200 opacity-75'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="px-2 py-0.5 rounded-full bg-white text-[#9C6230] text-[10px] font-extrabold border border-[#BA7E44]/20">
+                                {banner.badge || 'PROMO'}
+                              </span>
+                              <span className="text-xs font-bold text-[#1A1D23] truncate">
+                                {banner.title}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-gray-600 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={banner.enabled}
+                                  onChange={(e) =>
+                                    setPromoSettings((prev) => ({
+                                      ...prev,
+                                      homeBanners: (prev.homeBanners ?? []).map((b) =>
+                                        b.id === banner.id ? { ...b, enabled: e.target.checked } : b
+                                      ),
+                                    }))
+                                  }
+                                  className="w-3.5 h-3.5 accent-[#BA7E44]"
+                                />
+                                Live
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPromoSettings((prev) => ({
+                                    ...prev,
+                                    homeBanners: (prev.homeBanners ?? []).filter(
+                                      (b) => b.id !== banner.id
+                                    ),
+                                  }))
+                                }
+                                className="p-1 rounded-lg hover:bg-red-50 text-red-500"
+                                aria-label="Delete homepage banner"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                            <input
+                              type="text"
+                              value={banner.title}
+                              onChange={(e) =>
+                                setPromoSettings((prev) => ({
+                                  ...prev,
+                                  homeBanners: (prev.homeBanners ?? []).map((b) =>
+                                    b.id === banner.id ? { ...b, title: e.target.value } : b
+                                  ),
+                                }))
+                              }
+                              placeholder="Banner Headline"
+                              className="h-9 px-2.5 rounded-lg bg-white border border-gray-200 font-bold outline-none focus:ring-2 focus:ring-[#BA7E44]"
+                            />
+                            <input
+                              type="text"
+                              value={banner.badge}
+                              onChange={(e) =>
+                                setPromoSettings((prev) => ({
+                                  ...prev,
+                                  homeBanners: (prev.homeBanners ?? []).map((b) =>
+                                    b.id === banner.id ? { ...b, badge: e.target.value } : b
+                                  ),
+                                }))
+                              }
+                              placeholder="Badge (e.g. HOT DEAL, SPECIAL)"
+                              className="h-9 px-2.5 rounded-lg bg-white border border-gray-200 uppercase font-semibold outline-none"
+                            />
+                            <input
+                              type="text"
+                              value={banner.desc}
+                              onChange={(e) =>
+                                setPromoSettings((prev) => ({
+                                  ...prev,
+                                  homeBanners: (prev.homeBanners ?? []).map((b) =>
+                                    b.id === banner.id ? { ...b, desc: e.target.value } : b
+                                  ),
+                                }))
+                              }
+                              placeholder="Description copy"
+                              className="sm:col-span-2 h-9 px-2.5 rounded-lg bg-white border border-gray-200 outline-none"
+                            />
+                            <input
+                              type="text"
+                              value={banner.actionLabel}
+                              onChange={(e) =>
+                                setPromoSettings((prev) => ({
+                                  ...prev,
+                                  homeBanners: (prev.homeBanners ?? []).map((b) =>
+                                    b.id === banner.id ? { ...b, actionLabel: e.target.value } : b
+                                  ),
+                                }))
+                              }
+                              placeholder="Action Button Label"
+                              className="h-9 px-2.5 rounded-lg bg-white border border-gray-200 font-semibold outline-none"
+                            />
+                            <select
+                              value={banner.actionModal}
+                              onChange={(e) =>
+                                setPromoSettings((prev) => ({
+                                  ...prev,
+                                  homeBanners: (prev.homeBanners ?? []).map((b) =>
+                                    b.id === banner.id
+                                      ? {
+                                          ...b,
+                                          actionModal: e.target.value as HomeBannerItem['actionModal'],
+                                        }
+                                      : b
+                                  ),
+                                }))
+                              }
+                              className="h-9 px-2.5 rounded-lg bg-white border border-gray-200 outline-none"
+                            >
+                              <option value="bills_airtime">Action: Airtime Recharge</option>
+                              <option value="bills_data">Action: Data Bundles</option>
+                              <option value="transfer_bank">Action: To Other Bank</option>
+                              <option value="transfer_opay">Action: FastDL Pay Transfer</option>
+                              <option value="marketplace">Action: Verified Marketplace</option>
+                              <option value="add_money">Action: Add Money / Deposit</option>
+                              <option value="invitation">Action: Refer Friends</option>
+                            </select>
+                          </div>
+
+                          {/* Visibility Controls */}
+                          <div className="pt-2 border-t border-gray-100 flex flex-wrap items-center gap-2.5 text-xs">
+                            <span className="font-semibold text-gray-500">Target Audience:</span>
+                            <label className="flex items-center gap-1.5 cursor-pointer font-medium text-gray-700">
+                              <input
+                                type="radio"
+                                name={`h_aud_${banner.id}`}
+                                checked={banner.visibleToAll !== false}
+                                onChange={() =>
+                                  setPromoSettings((prev) => ({
+                                    ...prev,
+                                    homeBanners: (prev.homeBanners ?? []).map((b) =>
+                                      b.id === banner.id ? { ...b, visibleToAll: true } : b
+                                    ),
+                                  }))
+                                }
+                                className="accent-[#BA7E44]"
+                              />
+                              <span>All Users</span>
+                            </label>
+                            <label className="flex items-center gap-1.5 cursor-pointer font-medium text-gray-700">
+                              <input
+                                type="radio"
+                                name={`h_aud_${banner.id}`}
+                                checked={banner.visibleToAll === false}
+                                onChange={() =>
+                                  setPromoSettings((prev) => ({
+                                    ...prev,
+                                    homeBanners: (prev.homeBanners ?? []).map((b) =>
+                                      b.id === banner.id ? { ...b, visibleToAll: false } : b
+                                    ),
+                                  }))
+                                }
+                                className="accent-[#BA7E44]"
+                              />
+                              <span>Selected Users Only</span>
+                            </label>
+                            {banner.visibleToAll === false && (
+                              <input
+                                type="text"
+                                value={banner.targetPhones || ''}
+                                onChange={(e) =>
+                                  setPromoSettings((prev) => ({
+                                    ...prev,
+                                    homeBanners: (prev.homeBanners ?? []).map((b) =>
+                                      b.id === banner.id ? { ...b, targetPhones: e.target.value } : b
+                                    ),
+                                  }))
+                                }
+                                placeholder="Target Phones (comma-separated, e.g. 08124890070)"
+                                className="flex-1 min-w-[200px] h-8 px-2.5 rounded-lg bg-white border border-gray-200 text-xs font-mono-tabular"
+                              />
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Add New Home Banner Form */}
+                    <div className="rounded-2xl bg-[#F4F6F8] p-3.5 space-y-2.5">
+                      <div className="text-xs font-bold text-[#1A1D23] flex items-center gap-1.5">
+                        <Plus className="w-4 h-4 text-[#BA7E44]" />
+                        Create New Homepage Promotional Banner
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        <input
+                          type="text"
+                          value={newBannerTitle}
+                          onChange={(e) => setNewBannerTitle(e.target.value)}
+                          placeholder="Banner Title (e.g. Zero Transfer Fees This Weekend)"
+                          className="h-9 px-2.5 rounded-lg bg-white border border-gray-200 font-bold outline-none focus:ring-2 focus:ring-[#BA7E44]"
+                        />
+                        <input
+                          type="text"
+                          value={newBannerBadge}
+                          onChange={(e) => setNewBannerBadge(e.target.value)}
+                          placeholder="Badge (e.g. FLASH DEAL)"
+                          className="h-9 px-2.5 rounded-lg bg-white border border-gray-200 uppercase font-semibold outline-none"
+                        />
+                        <input
+                          type="text"
+                          value={newBannerDesc}
+                          onChange={(e) => setNewBannerDesc(e.target.value)}
+                          placeholder="Description copy"
+                          className="sm:col-span-2 h-9 px-2.5 rounded-lg bg-white border border-gray-200 outline-none"
+                        />
+                        <input
+                          type="text"
+                          value={newBannerActionLabel}
+                          onChange={(e) => setNewBannerActionLabel(e.target.value)}
+                          placeholder="Button Label (e.g. Transfer Now)"
+                          className="h-9 px-2.5 rounded-lg bg-white border border-gray-200 font-semibold outline-none"
+                        />
+                        <select
+                          value={newBannerActionModal}
+                          onChange={(e) =>
+                            setNewBannerActionModal(e.target.value as HomeBannerItem['actionModal'])
+                          }
+                          className="h-9 px-2.5 rounded-lg bg-white border border-gray-200 outline-none"
+                        >
+                          <option value="bills_airtime">Action: Airtime Recharge</option>
+                          <option value="bills_data">Action: Data Bundles</option>
+                          <option value="transfer_bank">Action: To Other Bank</option>
+                          <option value="transfer_opay">Action: FastDL Pay Transfer</option>
+                          <option value="marketplace">Action: Verified Marketplace</option>
+                          <option value="add_money">Action: Add Money / Deposit</option>
+                          <option value="invitation">Action: Refer Friends</option>
+                        </select>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5 text-xs pt-1">
+                        <span className="font-semibold text-gray-600">Audience:</span>
+                        <label className="flex items-center gap-1.5 cursor-pointer font-medium text-gray-700">
+                          <input
+                            type="radio"
+                            name="new_banner_aud"
+                            checked={newBannerVisibleToAll}
+                            onChange={() => setNewBannerVisibleToAll(true)}
+                            className="accent-[#BA7E44]"
+                          />
+                          <span>All Users</span>
+                        </label>
+                        <label className="flex items-center gap-1.5 cursor-pointer font-medium text-gray-700">
+                          <input
+                            type="radio"
+                            name="new_banner_aud"
+                            checked={!newBannerVisibleToAll}
+                            onChange={() => setNewBannerVisibleToAll(false)}
+                            className="accent-[#BA7E44]"
+                          />
+                          <span>Selected Users Only</span>
+                        </label>
+                        {!newBannerVisibleToAll && (
+                          <input
+                            type="text"
+                            value={newBannerTargetPhones}
+                            onChange={(e) => setNewBannerTargetPhones(e.target.value)}
+                            placeholder="Target phones (e.g. 08124890070)"
+                            className="flex-1 min-w-[200px] h-8 px-2.5 rounded-lg bg-white border border-gray-200 text-xs font-mono-tabular"
+                          />
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!newBannerTitle.trim()) {
+                            setNotice({ type: 'err', text: 'Enter a headline for the new banner.' });
+                            return;
+                          }
+                          const created: HomeBannerItem = {
+                            id: `hbanner_${Date.now()}`,
+                            badge: newBannerBadge.trim() || 'PROMO',
+                            title: newBannerTitle.trim(),
+                            desc: newBannerDesc.trim() || 'Exclusive FastDL Bank offer.',
+                            actionLabel: newBannerActionLabel.trim() || 'Explore',
+                            actionModal: newBannerActionModal,
+                            bg: newBannerBg,
+                            enabled: true,
+                            visibleToAll: newBannerVisibleToAll,
+                            targetPhones: newBannerVisibleToAll ? undefined : newBannerTargetPhones.trim(),
+                          };
+                          setPromoSettings((prev) => ({
+                            ...prev,
+                            homeBanners: [...(prev.homeBanners ?? []), created],
+                          }));
+                          setNewBannerTitle('');
+                          setNewBannerDesc('');
+                          setNewBannerTargetPhones('');
+                          setNotice({
+                            type: 'ok',
+                            text: 'Homepage banner added. Click "Save Homepage Banners" to publish live!',
+                          });
+                        }}
+                        className="h-9 px-4 rounded-xl bg-[#1A1D23] hover:bg-black text-white text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Add Homepage Banner
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Discount Vouchers & Coupons System */}
+                  <div className="bg-white rounded-2xl p-4 border border-gray-100 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-[#1A1D23] flex items-center gap-1.5">
+                          <Tag className="w-4 h-4 text-[#BA7E44]" />
+                          Discount Vouchers &amp; Coupons ({(promoSettings.vouchers ?? []).length})
+                        </h3>
+                        <p className="text-[11.5px] text-gray-500">
+                          Create single-use discount vouchers (e.g. ₦10 Airtime discount). Users see available vouchers on the checkout sheet with an ON/OFF toggle. Once used by a user, it cannot be used again by them.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingPromo}
+                        onClick={() => void handleSavePromoSettings()}
+                        className="px-3.5 h-8 rounded-full bg-[#BA7E44] hover:bg-[#9C6230] text-white text-xs font-bold disabled:opacity-60"
+                      >
+                        {savingPromo ? 'Saving...' : 'Save All Vouchers'}
+                      </button>
+                    </div>
+
+                    {/* Existing Vouchers List */}
+                    <div className="space-y-3">
+                      {(promoSettings.vouchers ?? []).map((voucher) => (
+                        <div
+                          key={voucher.id}
+                          className={`rounded-2xl p-3.5 border space-y-3 ${
+                            voucher.enabled
+                              ? 'bg-[#FAF7F2] border-[#BA7E44]/25'
+                              : 'bg-gray-50 border-gray-200 opacity-75'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-mono-tabular font-extrabold text-xs border border-emerald-200">
+                                {voucher.code}
+                              </span>
+                              <span className="text-xs font-bold text-[#1A1D23] truncate">
+                                {voucher.title}
+                              </span>
+                              <span className="text-xs font-extrabold text-emerald-700 tabular-nums">
+                                -{formatNaira(voucher.discountAmount)} OFF
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-gray-600 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={voucher.enabled}
+                                  onChange={(e) =>
+                                    setPromoSettings((prev) => ({
+                                      ...prev,
+                                      vouchers: (prev.vouchers ?? []).map((v) =>
+                                        v.id === voucher.id ? { ...v, enabled: e.target.checked } : v
+                                      ),
+                                    }))
+                                  }
+                                  className="w-3.5 h-3.5 accent-[#BA7E44]"
+                                />
+                                Active
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPromoSettings((prev) => ({
+                                    ...prev,
+                                    vouchers: (prev.vouchers ?? []).filter((v) => v.id !== voucher.id),
+                                  }))
+                                }
+                                className="p-1 rounded-lg hover:bg-red-50 text-red-500"
+                                aria-label="Delete voucher"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+                            <div>
+                              <label className="text-[10.5px] font-semibold text-gray-500 block mb-0.5">Code</label>
+                              <input
+                                type="text"
+                                value={voucher.code}
+                                onChange={(e) =>
+                                  setPromoSettings((prev) => ({
+                                    ...prev,
+                                    vouchers: (prev.vouchers ?? []).map((v) =>
+                                      v.id === voucher.id ? { ...v, code: e.target.value.toUpperCase() } : v
+                                    ),
+                                  }))
+                                }
+                                className="w-full h-8 px-2 rounded-lg bg-white border border-gray-200 font-mono-tabular font-bold uppercase"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[10.5px] font-semibold text-gray-500 block mb-0.5">Discount (₦)</label>
+                              <input
+                                type="number"
+                                min={1}
+                                value={voucher.discountAmount}
+                                onChange={(e) =>
+                                  setPromoSettings((prev) => ({
+                                    ...prev,
+                                    vouchers: (prev.vouchers ?? []).map((v) =>
+                                      v.id === voucher.id ? { ...v, discountAmount: Number(e.target.value) || 0 } : v
+                                    ),
+                                  }))
+                                }
+                                className="w-full h-8 px-2 rounded-lg bg-white border border-gray-200 font-bold tabular-nums"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[10.5px] font-semibold text-gray-500 block mb-0.5">Service</label>
+                              <select
+                                value={voucher.type}
+                                onChange={(e) =>
+                                  setPromoSettings((prev) => ({
+                                    ...prev,
+                                    vouchers: (prev.vouchers ?? []).map((v) =>
+                                      v.id === voucher.id ? { ...v, type: e.target.value as StoredVoucher['type'] } : v
+                                    ),
+                                  }))
+                                }
+                                className="w-full h-8 px-2 rounded-lg bg-white border border-gray-200 font-medium"
+                              >
+                                <option value="airtime">Airtime Recharge</option>
+                                <option value="data">Data Bundles</option>
+                                <option value="transfer">Bank Transfer</option>
+                                <option value="all">All Services</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="text-[10.5px] font-semibold text-gray-500 block mb-0.5">Min Spend (₦)</label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={voucher.minSpend ?? 0}
+                                onChange={(e) =>
+                                  setPromoSettings((prev) => ({
+                                    ...prev,
+                                    vouchers: (prev.vouchers ?? []).map((v) =>
+                                      v.id === voucher.id ? { ...v, minSpend: Number(e.target.value) || 0 } : v
+                                    ),
+                                  }))
+                                }
+                                className="w-full h-8 px-2 rounded-lg bg-white border border-gray-200 tabular-nums"
+                              />
+                            </div>
+                          </div>
+
+                          {/* Visibility and Single-use Tracking */}
+                          <div className="pt-2 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-gray-500">Audience:</span>
+                              <label className="flex items-center gap-1 cursor-pointer font-medium text-gray-700">
+                                <input
+                                  type="radio"
+                                  name={`v_aud_${voucher.id}`}
+                                  checked={voucher.visibleToAll !== false}
+                                  onChange={() =>
+                                    setPromoSettings((prev) => ({
+                                      ...prev,
+                                      vouchers: (prev.vouchers ?? []).map((v) =>
+                                        v.id === voucher.id ? { ...v, visibleToAll: true } : v
+                                      ),
+                                    }))
+                                  }
+                                  className="accent-[#BA7E44]"
+                                />
+                                <span>All Users</span>
+                              </label>
+                              <label className="flex items-center gap-1 cursor-pointer font-medium text-gray-700">
+                                <input
+                                  type="radio"
+                                  name={`v_aud_${voucher.id}`}
+                                  checked={voucher.visibleToAll === false}
+                                  onChange={() =>
+                                    setPromoSettings((prev) => ({
+                                      ...prev,
+                                      vouchers: (prev.vouchers ?? []).map((v) =>
+                                        v.id === voucher.id ? { ...v, visibleToAll: false } : v
+                                      ),
+                                    }))
+                                  }
+                                  className="accent-[#BA7E44]"
+                                />
+                                <span>Selected Users Only</span>
+                              </label>
+                              {voucher.visibleToAll === false && (
+                                <input
+                                  type="text"
+                                  value={voucher.targetPhones || ''}
+                                  onChange={(e) =>
+                                    setPromoSettings((prev) => ({
+                                      ...prev,
+                                      vouchers: (prev.vouchers ?? []).map((v) =>
+                                        v.id === voucher.id ? { ...v, targetPhones: e.target.value } : v
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="Phones (e.g. 08124890070)"
+                                  className="w-48 h-7 px-2 rounded-lg bg-white border border-gray-200 text-xs font-mono-tabular"
+                                />
+                              )}
+                            </div>
+
+                            <span className="text-[11px] font-semibold text-[#9C6230] bg-[#FAF7F2] px-2.5 py-1 rounded-full border border-[#BA7E44]/20">
+                              Redeemed by {voucher.usedByPhones?.length ?? 0} user(s)
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Add New Voucher Form */}
+                    <div className="rounded-2xl bg-[#F4F6F8] p-3.5 space-y-2.5">
+                      <div className="text-xs font-bold text-[#1A1D23] flex items-center gap-1.5">
+                        <Plus className="w-4 h-4 text-[#BA7E44]" />
+                        Create New Discount Voucher / Coupon
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+                        <div>
+                          <label className="text-[10.5px] font-semibold text-gray-500 block mb-0.5">Voucher Code *</label>
+                          <input
+                            type="text"
+                            required
+                            value={newVoucherCode}
+                            onChange={(e) => setNewVoucherCode(e.target.value.toUpperCase())}
+                            placeholder="e.g. AIRTIME10"
+                            className="w-full h-9 px-2.5 rounded-lg bg-white border border-gray-200 font-mono-tabular font-bold uppercase outline-none focus:ring-2 focus:ring-[#BA7E44]"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10.5px] font-semibold text-gray-500 block mb-0.5">Discount Amount (₦) *</label>
+                          <input
+                            type="number"
+                            required
+                            min={1}
+                            value={newVoucherDiscount}
+                            onChange={(e) => setNewVoucherDiscount(e.target.value)}
+                            placeholder="10"
+                            className="w-full h-9 px-2.5 rounded-lg bg-white border border-gray-200 font-bold tabular-nums outline-none focus:ring-2 focus:ring-[#BA7E44]"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10.5px] font-semibold text-gray-500 block mb-0.5">Applicable Service *</label>
+                          <select
+                            value={newVoucherType}
+                            onChange={(e) => setNewVoucherType(e.target.value as StoredVoucher['type'])}
+                            className="w-full h-9 px-2.5 rounded-lg bg-white border border-gray-200 font-medium outline-none"
+                          >
+                            <option value="airtime">Airtime Recharge</option>
+                            <option value="data">Data Bundles</option>
+                            <option value="transfer">Bank Transfer</option>
+                            <option value="all">All Services</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="text-[10.5px] font-semibold text-gray-500 block mb-0.5">Min Spend (₦)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={newVoucherMinSpend}
+                            onChange={(e) => setNewVoucherMinSpend(e.target.value)}
+                            placeholder="100"
+                            className="w-full h-9 px-2.5 rounded-lg bg-white border border-gray-200 tabular-nums outline-none"
+                          />
+                        </div>
+                        <div className="sm:col-span-4">
+                          <label className="text-[10.5px] font-semibold text-gray-500 block mb-0.5">Voucher Title / Label</label>
+                          <input
+                            type="text"
+                            value={newVoucherTitle}
+                            onChange={(e) => setNewVoucherTitle(e.target.value)}
+                            placeholder="e.g. ₦10 Instant Airtime Recharge Discount"
+                            className="w-full h-9 px-2.5 rounded-lg bg-white border border-gray-200 font-medium outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5 text-xs pt-1">
+                        <span className="font-semibold text-gray-600">Audience:</span>
+                        <label className="flex items-center gap-1.5 cursor-pointer font-medium text-gray-700">
+                          <input
+                            type="radio"
+                            name="new_v_aud"
+                            checked={newVoucherVisibleToAll}
+                            onChange={() => setNewVoucherVisibleToAll(true)}
+                            className="accent-[#BA7E44]"
+                          />
+                          <span>All Users</span>
+                        </label>
+                        <label className="flex items-center gap-1.5 cursor-pointer font-medium text-gray-700">
+                          <input
+                            type="radio"
+                            name="new_v_aud"
+                            checked={!newVoucherVisibleToAll}
+                            onChange={() => setNewVoucherVisibleToAll(false)}
+                            className="accent-[#BA7E44]"
+                          />
+                          <span>Selected Users Only</span>
+                        </label>
+                        {!newVoucherVisibleToAll && (
+                          <input
+                            type="text"
+                            value={newVoucherTargetPhones}
+                            onChange={(e) => setNewVoucherTargetPhones(e.target.value)}
+                            placeholder="Target user phones (e.g. 08124890070)"
+                            className="flex-1 min-w-[200px] h-8 px-2.5 rounded-lg bg-white border border-gray-200 text-xs font-mono-tabular"
+                          />
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!newVoucherCode.trim()) {
+                            setNotice({ type: 'err', text: 'Enter a voucher code.' });
+                            return;
+                          }
+                          const disc = Number(newVoucherDiscount) || 10;
+                          const created: StoredVoucher = {
+                            id: `vouch_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                            code: newVoucherCode.trim().toUpperCase(),
+                            title: newVoucherTitle.trim() || `₦${disc} ${newVoucherType.toUpperCase()} Voucher`,
+                            discountAmount: disc,
+                            type: newVoucherType,
+                            minSpend: Number(newVoucherMinSpend) || 0,
+                            visibleToAll: newVoucherVisibleToAll,
+                            targetPhones: newVoucherVisibleToAll ? undefined : newVoucherTargetPhones.trim(),
+                            enabled: true,
+                            usedByPhones: [],
+                            createdAt: new Date().toISOString(),
+                          };
+                          setPromoSettings((prev) => ({
+                            ...prev,
+                            vouchers: [...(prev.vouchers ?? []), created],
+                          }));
+                          setNewVoucherCode('');
+                          setNewVoucherTitle('');
+                          setNewVoucherTargetPhones('');
+                          setNotice({
+                            type: 'ok',
+                            text: `Voucher ${created.code} added. Click "Save All Vouchers" to publish live!`,
+                          });
+                        }}
+                        className="h-9 px-4 rounded-xl bg-[#1A1D23] hover:bg-black text-white text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Create Voucher
+                      </button>
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -2893,19 +3627,47 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
 
               {activeTab === 'customers' && appOverview && (
                 <div className="space-y-3">
-                  <div className="bg-white rounded-2xl p-3 border border-gray-100 flex items-center gap-2">
-                    <Search className="w-4 h-4 text-gray-400 shrink-0" />
-                    <input
-                      type="text"
-                      value={customerSearch}
-                      onChange={(e) => setCustomerSearch(e.target.value)}
-                      placeholder="Search by customer name, phone, wallet no., virtual account, or email..."
-                      className="flex-1 text-xs outline-none text-[#1A1D23]"
-                    />
-                    <span className="text-[11px] font-semibold text-gray-500 shrink-0 flex items-center gap-1">
-                      <Users className="w-3.5 h-3.5" />
-                      {filteredUsers.length}
-                    </span>
+                  <div className="bg-white rounded-2xl p-3 border border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 flex-1 w-full">
+                      <Search className="w-4 h-4 text-gray-400 shrink-0" />
+                      <input
+                        type="text"
+                        value={customerSearch}
+                        onChange={(e) => setCustomerSearch(e.target.value)}
+                        placeholder="Search by customer name, phone, wallet no., or email..."
+                        className="flex-1 text-xs outline-none text-[#1A1D23]"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
+                      <div className="flex items-center gap-1 bg-[#F4F6F8] p-1 rounded-xl text-[11px] font-semibold">
+                        <button
+                          type="button"
+                          onClick={() => setCustomerSort('rate')}
+                          className={`px-2.5 py-1 rounded-lg transition-colors ${
+                            customerSort === 'rate'
+                              ? 'bg-white text-[#9C6230] shadow-2xs font-bold'
+                              : 'text-gray-600 hover:text-[#1A1D23]'
+                          }`}
+                        >
+                          Highest Transaction Rate
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCustomerSort('balance')}
+                          className={`px-2.5 py-1 rounded-lg transition-colors ${
+                            customerSort === 'balance'
+                              ? 'bg-white text-[#9C6230] shadow-2xs font-bold'
+                              : 'text-gray-600 hover:text-[#1A1D23]'
+                          }`}
+                        >
+                          Highest Balance
+                        </button>
+                      </div>
+                      <span className="text-[11px] font-semibold text-gray-500 shrink-0 flex items-center gap-1">
+                        <Users className="w-3.5 h-3.5" />
+                        {filteredUsers.length}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="bg-white rounded-2xl border border-gray-100 overflow-hidden">
@@ -2936,6 +3698,9 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                               </div>
                               <div className="text-[11.5px] text-gray-500 mt-1">
                                 Wallet: <strong className="font-mono-tabular text-[#1A1D23]">{u.accountNumber}</strong> · Phone: {u.phone} · {u.email}
+                              </div>
+                              <div className="text-[11px] text-[#9C6230] font-semibold mt-0.5 tabular-nums">
+                                Transactions: <strong>{u.transactionCount ?? 0}</strong> · Volume: <strong>{formatNaira(u.transactionVolume ?? 0)}</strong>
                               </div>
                               {u.virtualAccountNumber && (
                                 <div className="text-[11px] text-emerald-700 mt-0.5 flex items-center gap-1">

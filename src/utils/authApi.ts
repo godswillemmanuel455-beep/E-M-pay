@@ -1478,6 +1478,7 @@ export async function transferToOtherBankApi(payload: {
   stepUpOtpCode?: string;
   faceSignature?: number[];
   livenessPassed?: boolean;
+  voucherId?: string;
 }): Promise<
   ApiResult<{
     senderAccount?: BackendAccountPayload;
@@ -1674,6 +1675,7 @@ export async function payBillApi(payload: {
   stepUpOtpCode?: string;
   faceSignature?: number[];
   livenessPassed?: boolean;
+  voucherId?: string;
 }): Promise<
   ApiResult<{
     pending?: boolean;
@@ -1846,6 +1848,9 @@ export interface AdminUserSummary {
   virtualAccountNumber: string;
   virtualBankName: string;
   createdAt: string;
+  transactionCount?: number;
+  transactionVolume?: number;
+  transactionRateScore?: number;
 }
 
 export interface AdminDepositRecord extends FlwDepositRecord {
@@ -2483,11 +2488,42 @@ export interface PromoOfferCard {
   cardTheme: 'gold' | 'emerald' | 'crimson' | 'ocean' | 'royal';
   targetAction: 'invitation' | 'airtime' | 'data' | 'betting' | 'tv' | 'wealth' | 'add-money';
   enabled: boolean;
+  visibleToAll?: boolean;
+  targetPhones?: string;
+}
+
+export interface HomeBannerItem {
+  id: string;
+  badge: string;
+  title: string;
+  desc: string;
+  actionLabel: string;
+  actionModal: 'transfer_bank' | 'transfer_opay' | 'bills_airtime' | 'bills_data' | 'security' | 'marketplace' | 'add_money' | 'invitation';
+  bg: string;
+  enabled: boolean;
+  visibleToAll?: boolean;
+  targetPhones?: string;
+}
+
+export interface StoredVoucher {
+  id: string;
+  code: string;
+  title: string;
+  discountAmount: number;
+  type: 'airtime' | 'data' | 'transfer' | 'all';
+  minSpend?: number;
+  visibleToAll?: boolean;
+  targetPhones?: string;
+  enabled: boolean;
+  usedByPhones?: string[];
+  createdAt?: string;
 }
 
 export interface RewardsPromoSettings {
   activePromo: 'invite' | 'xmas' | 'custom';
   bannerVisible: boolean;
+  bannerVisibleToAll?: boolean;
+  bannerTargetPhones?: string;
   inviteHeadline: string;
   inviteSubtext: string;
   inviteButtonText: string;
@@ -2509,6 +2545,8 @@ export interface RewardsPromoSettings {
   dataCashbackPercent?: number;
   tvCashbackPercent?: number;
   promoOffers?: PromoOfferCard[];
+  homeBanners?: HomeBannerItem[];
+  vouchers?: StoredVoucher[];
   updatedAt?: string;
 }
 
@@ -2725,6 +2763,7 @@ export interface MarketplaceFeedResponse {
   myProducts: import('../types/banking').MarketplaceProduct[];
   myOrdersAsBuyer: import('../types/banking').MarketplaceOrder[];
   myOrdersAsVendor: import('../types/banking').MarketplaceOrder[];
+  supportEmail?: string;
 }
 
 export async function fetchMarketplaceConfigApi(): Promise<
@@ -2785,79 +2824,7 @@ export async function fetchMarketplaceFeedApi(): Promise<ApiResult<Partial<Marke
     method: 'GET',
   });
   if (remote.available) return remote.result;
-  return { ok: false, status: 503, data: { error: 'Unable to load Verified Marketplace right now.' } };
-}
-
-export async function applyAsVendorApi(payload: {
-  storeName: string;
-  whatsappNumber?: string;
-  category: string;
-  businessAddress: string;
-  businessDescription: string;
-  pickupLat?: number | null;
-  pickupLng?: number | null;
-  idType: 'NIN' | 'BVN' | 'Govt ID' | 'CAC';
-  idNumber: string;
-  idDocImageDataUrl: string;
-  storeProofImageDataUrl: string;
-}): Promise<
-  ApiResult<{
-    application?: import('../types/banking').MarketplaceVendorApplication;
-    message?: string;
-  }>
-> {
-  const remote = await fetchJsonOnce<{
-    application?: import('../types/banking').MarketplaceVendorApplication;
-    message?: string;
-  }>(
-    '/api/marketplace/vendor/apply',
-    {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    },
-    25000
-  );
-  if (remote.available) return remote.result;
-  return { ok: false, status: 503, data: { error: 'Unable to submit vendor application right now.' } };
-}
-
-export async function submitMarketplaceProductApi(payload: {
-  title: string;
-  description: string;
-  category: string;
-  price: number;
-  stock: number;
-  deliveryNote: string;
-  whatsappNumber?: string;
-  imageDataUrl: string;
-}): Promise<
-  ApiResult<{
-    product?: import('../types/banking').MarketplaceProduct;
-    message?: string;
-  }>
-> {
-  const remote = await fetchJsonOnce<{
-    product?: import('../types/banking').MarketplaceProduct;
-    message?: string;
-  }>(
-    '/api/marketplace/products',
-    {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    },
-    25000
-  );
-  if (remote.available) return remote.result;
-  return { ok: false, status: 503, data: { error: 'Unable to submit product for Admin review.' } };
-}
-
-export async function deleteMarketplaceProductApi(productId: string): Promise<ApiResult> {
-  const remote = await fetchJsonOnce<Record<string, unknown>>(
-    `/api/marketplace/products/${encodeURIComponent(productId)}`,
-    { method: 'DELETE' }
-  );
-  if (remote.available) return remote.result;
-  return { ok: false, status: 503, data: { error: 'Unable to delete product.' } };
+  return { ok: false, status: 503, data: { error: 'Unable to load FDL Marketplace right now.' } };
 }
 
 export async function placeMarketplaceOrderApi(payload: {
@@ -2905,17 +2872,6 @@ export async function updateMarketplaceOrderLocationApi(
   );
   if (remote.available) return remote.result;
   return { ok: false, status: 503, data: { error: 'Unable to update live delivery location.' } };
-}
-
-export async function dispatchMarketplaceOrderApi(
-  orderId: string
-): Promise<ApiResult<{ order?: import('../types/banking').MarketplaceOrder }>> {
-  const remote = await fetchJsonOnce<{ order?: import('../types/banking').MarketplaceOrder }>(
-    `/api/marketplace/orders/${encodeURIComponent(orderId)}/dispatch`,
-    { method: 'POST' }
-  );
-  if (remote.available) return remote.result;
-  return { ok: false, status: 503, data: { error: 'Unable to mark order out for delivery.' } };
 }
 
 export async function cancelMarketplaceOrderApi(
@@ -2985,23 +2941,6 @@ export async function fetchAdminMarketplaceOverviewApi(
   return { ok: false, status: 503, data: { error: 'Unable to fetch Admin Marketplace overview.' } };
 }
 
-export async function adminDecideVendorApi(
-  adminToken: string,
-  vendorPhone: string,
-  decision: 'approve' | 'reject',
-  reason?: string
-): Promise<ApiResult<{ application?: import('../types/banking').MarketplaceVendorApplication }>> {
-  const remote = await fetchJsonOnce<{
-    application?: import('../types/banking').MarketplaceVendorApplication;
-  }>(`/api/admin/marketplace/vendors/${encodeURIComponent(vendorPhone)}/decision`, {
-    method: 'POST',
-    headers: { 'X-Admin-Token': adminToken },
-    body: JSON.stringify({ decision, reason }),
-  });
-  if (remote.available) return remote.result;
-  return { ok: false, status: 503, data: { error: 'Unable to update vendor verification status.' } };
-}
-
 export async function adminDecideProductApi(
   adminToken: string,
   productId: string,
@@ -3023,7 +2962,9 @@ export async function adminDecideProductApi(
 export async function adminDirectPublishProductApi(
   adminToken: string,
   payload: {
-    vendorPhone: string;
+    vendorPhone?: string;
+    storeName?: string;
+    vendorAddress?: string;
     title: string;
     description: string;
     category: string;
@@ -3060,6 +3001,77 @@ export async function adminDeleteMarketplaceProductApi(
   if (remote.available) return remote.result;
   return { ok: false, status: 503, data: { error: 'Unable to delete product right now.' } };
 }
+
+
+export async function adminDispatchMarketplaceOrderApi(
+  adminToken: string,
+  orderId: string
+): Promise<ApiResult<{ order?: import('../types/banking').MarketplaceOrder }>> {
+  const remote = await fetchJsonOnce<{ order?: import('../types/banking').MarketplaceOrder }>(
+    `/api/admin/marketplace/orders/${encodeURIComponent(orderId)}/dispatch`,
+    {
+      method: 'POST',
+      headers: { 'X-Admin-Token': adminToken },
+    }
+  );
+  if (remote.available) return remote.result;
+  return { ok: false, status: 503, data: { error: 'Unable to dispatch marketplace order.' } };
+}
+
+export async function adminDecideVendorApi(
+  adminToken: string,
+  vendorPhone: string,
+  decision: 'approve' | 'reject',
+  reason?: string
+): Promise<ApiResult<{ vendorApplication?: unknown }>> {
+  const remote = await fetchJsonOnce<{ vendorApplication?: unknown }>(
+    `/api/admin/marketplace/vendors/${encodeURIComponent(vendorPhone)}/decision`,
+    {
+      method: 'POST',
+      headers: { 'X-Admin-Token': adminToken },
+      body: JSON.stringify({ decision, reason }),
+    }
+  );
+  if (remote.available) return remote.result;
+  return { ok: false, status: 503, data: { error: 'Unable to update vendor status.' } };
+}
+
+export async function applyAsVendorApi(payload: unknown): Promise<ApiResult<{ application?: unknown }>> {
+  const remote = await fetchJsonOnce<{ application?: unknown }>('/api/marketplace/vendor/apply', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (remote.available) return remote.result;
+  return { ok: false, status: 503, data: { error: 'Unable to submit vendor application.' } };
+}
+
+export async function submitMarketplaceProductApi(payload: unknown): Promise<ApiResult<{ product?: unknown }>> {
+  const remote = await fetchJsonOnce<{ product?: unknown }>('/api/marketplace/products', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (remote.available) return remote.result;
+  return { ok: false, status: 503, data: { error: 'Unable to submit product.' } };
+}
+
+export async function dispatchMarketplaceOrderApi(orderId: string): Promise<ApiResult<{ order?: unknown }>> {
+  const remote = await fetchJsonOnce<{ order?: unknown }>(
+    `/api/marketplace/orders/${encodeURIComponent(orderId)}/dispatch`,
+    { method: 'POST' }
+  );
+  if (remote.available) return remote.result;
+  return { ok: false, status: 503, data: { error: 'Unable to dispatch order.' } };
+}
+
+export async function deleteMarketplaceProductApi(productId: string): Promise<ApiResult<{ success?: boolean }>> {
+  const remote = await fetchJsonOnce<{ success?: boolean }>(
+    `/api/marketplace/products/${encodeURIComponent(productId)}`,
+    { method: 'DELETE' }
+  );
+  if (remote.available) return remote.result;
+  return { ok: false, status: 503, data: { error: 'Unable to delete product.' } };
+}
+
 
 
 

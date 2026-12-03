@@ -460,6 +460,245 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "MarketplaceProduct": {
+      "title": "MarketplaceProduct",
+      "description": "Admin-published product listing persisted for universal Marketplace visibility.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vendorPhone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "storeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "vendorAddress": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "vendorVerified": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "price": {
+          "type": "number"
+        },
+        "stock": {
+          "type": "number"
+        },
+        "deliveryNote": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "imageDataUrl": {
+          "type": "string",
+          "maxLength": 50000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "approvedAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "rejectionReason": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "productId",
+        "vendorPhone",
+        "storeName",
+        "vendorAddress",
+        "vendorVerified",
+        "title",
+        "description",
+        "category",
+        "price",
+        "stock",
+        "deliveryNote",
+        "imageDataUrl",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MarketplaceOrder": {
+      "title": "MarketplaceOrder",
+      "description": "Pay-on-delivery marketplace order with live GPS delivery coordinates.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "productTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "productImageDataUrl": {
+          "type": "string",
+          "maxLength": 50000
+        },
+        "unitPrice": {
+          "type": "number"
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "buyerPhone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "buyerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "vendorPhone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "storeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "vendorAddress": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "paymentMode": {
+          "type": "string",
+          "enum": ["delivery_before_payment"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["awaiting_delivery", "out_for_delivery", "delivered_paid", "cancelled"]
+        },
+        "deliveryAddressNote": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "liveActive": {
+          "type": "boolean"
+        },
+        "liveLat": {
+          "type": "number"
+        },
+        "liveLng": {
+          "type": "number"
+        },
+        "liveAccuracy": {
+          "type": "number"
+        },
+        "liveUpdatedAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "liveExpiresAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "liveDurationMinutes": {
+          "type": "number"
+        },
+        "buyerPaidAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "paymentReference": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "orderId",
+        "productId",
+        "productTitle",
+        "unitPrice",
+        "quantity",
+        "totalAmount",
+        "buyerPhone",
+        "buyerName",
+        "vendorPhone",
+        "storeName",
+        "paymentMode",
+        "status",
+        "deliveryAddressNote",
+        "liveActive",
+        "liveLat",
+        "liveLng",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -486,6 +725,14 @@
     "/users/{userId}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/NotificationItem" },
       "description": "User account notifications and alerts."
+    },
+    "/marketplaceProducts/{productId}": {
+      "schema": { "$ref": "#/entities/MarketplaceProduct" },
+      "description": "Admin-managed Marketplace catalog persisted across deployments."
+    },
+    "/marketplaceOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/MarketplaceOrder" },
+      "description": "Customer Pay-on-Delivery orders with GPS delivery tracking."
     }
   }
 }

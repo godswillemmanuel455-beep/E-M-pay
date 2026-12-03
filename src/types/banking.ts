@@ -280,6 +280,6 @@ export type ModalType =
   | { kind: 'business' }
   | { kind: 'ussd' }
   | { kind: 'ojunior' }
-  | { kind: 'marketplace'; initialTab?: 'explore' | 'orders' | 'sell' }
+  | { kind: 'marketplace'; initialTab?: 'explore' | 'orders' }
   | { kind: 'admin' };
 
